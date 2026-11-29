@@ -1,5 +1,5 @@
 .venv*/
-.flutter/
+.ruff_cache/
 __pycache__/
 DATA/
 frontend/

@@ -1,17 +1,15 @@
-from os.path import join
 from contextlib import asynccontextmanager
-import asyncio
+from os.path import join
 
-from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware
-
-from database import get_engine
-from routes import router
 from config import ROOT
+from database import get_engine
 from error_handler import ErrorHandler
-from websocket_manager import websocket_manager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from providers import bootstrap
+from routes import router
+from websocket_manager import websocket_manager
 
 WEB_DIR = join(ROOT, 'frontend', 'web')
 

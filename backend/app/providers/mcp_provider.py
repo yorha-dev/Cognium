@@ -1,13 +1,13 @@
-import os
 import json
+import os
 import time
 import traceback
 
+from config import PATH
+from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from error_handler import ErrorHandler, ErrorCategory, ErrorSeverity
-from config import PATH
 
 class MCPClientProvider:
     def __init__(self, name: str, command: str, server_script: str):
@@ -103,7 +103,7 @@ class MCPClientRegistry:
             with open(config_path, "w", encoding="utf-8") as file:
                 json.dump({"mcpServers": []}, file, indent=4)
 
-        with open(config_path, "r", encoding="utf-8") as file:
+        with open(config_path, encoding="utf-8") as file:
             try:
                 config = json.load(file)
             except json.JSONDecodeError as err:

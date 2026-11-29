@@ -1,9 +1,10 @@
-from abc import ABC, abstractmethod
-from dataclasses import dataclass
 import json
 import socket
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
-from trafilatura import fetch_url, extract
+from trafilatura import extract, fetch_url
+
 
 def get_local_ip() -> str:
     soc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

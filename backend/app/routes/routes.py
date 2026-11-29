@@ -1,42 +1,31 @@
-import os
-import time
-import json
-import shutil
 import asyncio
+import json
+import os
+import shutil
+import time
 import traceback
 from platform import system
 from threading import Thread
 
-from fastapi import (
-    APIRouter,
-    HTTPException,
-    status,
-    WebSocket,
-    WebSocketDisconnect,
-    Body,
-    UploadFile,
-    File
-)
-from fastapi.responses import FileResponse, Response
-
-from websocket_manager import websocket_manager
-from error_handler import ErrorHandler, ErrorCategory, ErrorSeverity
-from config import (
-    PATH,
-    MODELS_PATH,
-    PLATFORM_SLASH,
-    check_cfg_file
-)
 import database as db
 from agent import AgentExcutor
-from providers import (
-    LlamacppProvider,
-    TTSRegistry,
-    MCPClientRegistry,
-    STTRegistry,
-    markdown_to_tts
+from config import MODELS_PATH, PATH, PLATFORM_SLASH, check_cfg_file
+from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
+from fastapi import (
+    APIRouter,
+    Body,
+    File,
+    HTTPException,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
 )
-from .api_schema import MsgModelRequest, ConfigRequest, MCPConfigRequest, TTSRequest
+from fastapi.responses import FileResponse, Response
+from providers import LlamacppProvider, MCPClientRegistry, STTRegistry, TTSRegistry, markdown_to_tts
+from websocket_manager import websocket_manager
+
+from .api_schema import ConfigRequest, MCPConfigRequest, MsgModelRequest, TTSRequest
 
 router = APIRouter()
 
@@ -393,13 +382,10 @@ async def get_cfg():
     }
 
     cfg_path = ''
-    if PATH[0]:
-        cfg_path = os.path.join(PATH[0], 'Config')
-    else:
-        cfg_path = os.path.join(PATH[1], 'Config')
+    cfg_path = os.path.join(PATH[0], 'Config') if PATH[0] else os.path.join(PATH[1], 'Config')
 
     if os.path.exists(cfg_path):
-        with open(os.path.join(cfg_path, 'config.json'), 'r', encoding='UTF-8') as file:
+        with open(os.path.join(cfg_path, 'config.json'), encoding='UTF-8') as file:
             return json.loads(file.read())
     else:
         os.makedirs(
@@ -415,10 +401,7 @@ async def get_cfg():
 @router.post("/config")
 async def update_cfg(new_cfg: ConfigRequest):
     cfg_path = ''
-    if PATH[0]:
-        cfg_path = f'{PATH[0]}/Config'
-    else:
-        cfg_path = f'{PATH[1]}/Config'
+    cfg_path = f'{PATH[0]}/Config' if PATH[0] else f'{PATH[1]}/Config'
 
     if not os.path.exists(cfg_path):
         os.makedirs(
@@ -442,7 +425,7 @@ async def get_mcp_cfg():
     if not os.path.exists(config_path):
         return {}
 
-    with open(config_path, 'r', encoding='UTF-8') as mcp_file:
+    with open(config_path, encoding='UTF-8') as mcp_file:
         try:
             return json.loads(mcp_file.read().strip())
         except json.JSONDecodeError:

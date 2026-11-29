@@ -1,6 +1,6 @@
-from sqlmodel import create_engine, SQLModel
+from config import CONSTRAINT, DbConfig
 from sqlalchemy.pool import StaticPool
-from config import DbConfig, CONSTRAINT
+from sqlmodel import SQLModel, create_engine
 
 _engine = None
 

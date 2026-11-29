@@ -1,17 +1,16 @@
 import io
 import re
-from os import path, makedirs
-from typing import Any
-from time import perf_counter
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from os import makedirs, path
+from time import perf_counter
+from typing import Any
 
-import soundfile as sf
 import numpy as np
-
+import soundfile as sf
+from config import MODELS_PATH
 from kittentts import KittenTTS
 
-from config import MODELS_PATH
 
 def markdown_to_tts(text: str) -> str:
     # Code blocks

@@ -1,8 +1,1 @@
-from .config import (
-    CONSTRAINT,
-    ROOT,PATH,
-    MODELS_PATH,
-    PLATFORM_SLASH,
-    DbConfig,
-    check_cfg_file
-)
+from .config import CONSTRAINT, MODELS_PATH, PATH, PLATFORM_SLASH, ROOT, DbConfig, check_cfg_file

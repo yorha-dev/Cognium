@@ -1,12 +1,12 @@
 import os
-from pathlib import Path
-import sys
 import platform as pl
 import shutil
 import subprocess
-from zipfile import ZipFile
-from urllib.request import urlopen
+import sys
 import tempfile
+from pathlib import Path
+from urllib.request import urlopen
+from zipfile import ZipFile
 
 FRONTEND_VER = 'v0.1.0'
 

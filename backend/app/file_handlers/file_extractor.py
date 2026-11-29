@@ -1,14 +1,10 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-
-from config import PLATFORM_SLASH
+from typing import override
 
 import pymupdf
+from config import PLATFORM_SLASH
 
-try:
-    from typing import override
-except ImportError:
-    from typing_extensions import override
 
 @dataclass
 class Section:
@@ -63,7 +59,7 @@ class PdfExtractor(FileExtractor):
 class PlainTxtExtractor(FileExtractor):
     def __init__(self, path):
         self._path = path
-        self._file = open(path, 'r', encoding="utf-8")
+        self._file = open(path, encoding="utf-8")
 
     def __del__(self):
         self._file.close()

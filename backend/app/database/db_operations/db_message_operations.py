@@ -1,12 +1,14 @@
 import traceback
 
-from sqlmodel import Session, select
+from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from sqlalchemy.orm import selectinload
+from sqlmodel import Session, select
 
-from error_handler import ErrorHandler, ErrorCategory, ErrorSeverity
 from database.db_conn import get_engine
-from database.db_schema import Message, Chat, Attachment
+from database.db_schema import Attachment, Chat, Message
+
 from .db_document_operations import get_document_by_name
+
 
 def add_message(chat_id: int, data):
     msg = Message(

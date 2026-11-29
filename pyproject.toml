@@ -13,7 +13,7 @@ select = [
 ]
 
 [tool.mypy]
-python-version = "3.12"
+python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
 check_untyped_defs = true

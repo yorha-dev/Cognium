@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from .file_extractor import Section
 
+
 @dataclass
 class Chunk:
     file_name: str

@@ -1,12 +1,13 @@
+import asyncio
 import json
 import traceback
-from enum import Enum
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
-import asyncio
 
-from providers import AIRegistry, AIProvider, ToolRegistry, MCPClientRegistry
-from error_handler import ErrorHandler, ErrorCategory, ErrorSeverity
+from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
+from providers import AIProvider, AIRegistry, MCPClientRegistry, ToolRegistry
+
 from .memory_module import AgentMemory
 
 MAX_REPETITIONS = 8
@@ -71,7 +72,7 @@ class AgentExcutor:
         self.state = AgentState()
         self.provider = AIRegistry().get('llamacpp')
         self.tools = ToolRegistry()
-        self.memory = AgentMemory(provider)
+        self.memory = AgentMemory(self.provider)
         self.mcp_registry = MCPClientRegistry()
 
     def decide(self, model_name, **cfg):

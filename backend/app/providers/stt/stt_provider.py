@@ -1,9 +1,10 @@
-from abc import ABC, abstractmethod
 import os
+from abc import ABC, abstractmethod
 
 import numpy as np
-from pywhispercpp.model import Model
 from config import MODELS_PATH
+from pywhispercpp.model import Model
+
 
 class STTProvider(ABC):
     @property

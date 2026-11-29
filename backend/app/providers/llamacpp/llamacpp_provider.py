@@ -1,19 +1,19 @@
-import os
 import base64
+import os
 import traceback
 
-from config import MODELS_PATH
-from providers.ai_provider import AIProvider, ModelResponse
-from database import get_document_by_name
-from error_handler import ErrorHandler, ErrorCategory, ErrorSeverity
-
-from llama_cpp import Llama
 import llama_cpp.llama_chat_format as lcf
+from config import MODELS_PATH
+from database import get_document_by_name
+from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
+from llama_cpp import Llama
+
+from providers.ai_provider import AIProvider, ModelResponse
 
 try:
     from typing import override
 except ImportError:
-    from typing_extensions import override
+    from typing import override
 
 class LlamacppProvider(AIProvider):
     _instance = None
@@ -224,7 +224,7 @@ class LlamacppProvider(AIProvider):
             messages=messages,
             tools=config.get('tools', []),
             tool_choice=config.get('tool_choice', 'none'),
-            response_format=config.get('response_format', None),
+            response_format=config.get('response_format'),
             max_tokens=config.get('max_tokens', -1),
             temperature=config.get('temp', 0.8),
             top_k=config.get('top_k', 40),

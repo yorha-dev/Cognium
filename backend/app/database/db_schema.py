@@ -1,8 +1,10 @@
-from typing import Optional
 import datetime
-from sqlmodel import SQLModel, Field, Relationship
-from sqlalchemy import Column
+from typing import Optional
+
 from pgvector.sqlalchemy import Vector
+from sqlalchemy import Column
+from sqlmodel import Field, Relationship, SQLModel
+
 
 class Chat(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)

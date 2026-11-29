@@ -1,6 +1,1 @@
-from .tts_provider import (
-    TTSProvider,
-    TTSRegistry,
-    KittenttsProvider,
-    markdown_to_tts
-)
+from .tts_provider import KittenttsProvider, TTSProvider, TTSRegistry, markdown_to_tts

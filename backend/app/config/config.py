@@ -1,6 +1,7 @@
+import json
 import os
 from platform import system
-import json
+
 from dotenv import load_dotenv
 
 os.chdir(os.path.join(
@@ -8,11 +9,11 @@ os.chdir(os.path.join(
     '..', '..', '..' 
 ))
 
+ROOT = os.path.abspath(os.curdir)
+
 load_dotenv(os.path.join(ROOT, '.env'))
 
 CONSTRAINT = ('1', 'y', 'yes', 'true')
-
-ROOT = os.path.abspath(os.curdir)
 
 PATH = (os.getenv('DATA_PATH'), os.path.join(ROOT, 'DATA'))
 

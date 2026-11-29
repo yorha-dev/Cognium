@@ -1,12 +1,13 @@
 import traceback
 
-from sqlmodel import Session, select
 import numpy as np
+from config import CONSTRAINT, DbConfig
+from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
+from sqlmodel import Session, select
 
-from config import DbConfig, CONSTRAINT
-from error_handler import ErrorHandler, ErrorCategory, ErrorSeverity
 from database.db_conn import get_engine
 from database.db_schema import Memory
+
 
 def create_memory(**data):
     mem = Memory(

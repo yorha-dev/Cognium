@@ -1,12 +1,13 @@
 import traceback
 
-from sqlmodel import Session, select, delete
 import numpy as np
+from config import CONSTRAINT, DbConfig
+from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
+from sqlmodel import Session, delete, select
 
-from config import DbConfig, CONSTRAINT
-from error_handler import ErrorHandler,ErrorCategory, ErrorSeverity
 from database.db_conn import get_engine
 from database.db_schema import Chunk, Document
+
 
 def save_chunk(document_id: int, data):
     chunk = Chunk(
@@ -46,7 +47,7 @@ def save_chunk(document_id: int, data):
 
 def delete_chunks(document_id: int) -> None:
     with Session(get_engine()) as session:
-        chunks = session.exec(delete(Chunk).where(
+        session.exec(delete(Chunk).where(
             Chunk.document_id == document_id
         ))
 

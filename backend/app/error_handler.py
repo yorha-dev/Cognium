@@ -1,8 +1,9 @@
 import asyncio
+import contextlib
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Callable, Awaitable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 
 logger = logging.getLogger(__name__)
@@ -79,7 +80,7 @@ class ErrorHandler:
             description=description,
             source=source,
             traceback=traceback,
-            timestamp=datetime.now(timezone.utc).isoformat()
+            timestamp=datetime.now(UTC).isoformat()
         )
 
         # Book insertion without wait for consumer
@@ -118,10 +119,8 @@ class ErrorHandler:
         if self._task is not None:
             self._task.cancel()
 
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await self._task
-        except asyncio.CancelledError:
-            pass
 
         self._task = None
         self._queue = None

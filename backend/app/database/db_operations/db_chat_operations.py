@@ -1,10 +1,11 @@
 import traceback
 
+from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from sqlmodel import Session, select
 
-from error_handler import ErrorHandler, ErrorCategory, ErrorSeverity
 from database.db_conn import get_engine
 from database.db_schema import Chat
+
 
 def add_chat(title: str = None):
     new_chat = Chat(title=title)

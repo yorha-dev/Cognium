@@ -1,19 +1,14 @@
 import os
-import time
-import socket
-import signal
-import threading
 import platform as pl
+import signal
+import socket
 import subprocess
+import threading
+import time
+
 from dotenv import load_dotenv
-from install import (
-    check_system,
-    install_frontend,
-    install,
-    success,
-    error,
-    message
-)
+
+from install import check_system, error, install, install_frontend, message, success
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PLATFORM = pl.system().lower()
@@ -131,7 +126,11 @@ def main() -> None:
             wait_port("127.0.0.1", port, database, timeout=120)
         except TimeoutError as err:
             if database:
-                database.send_signal(signal.CTRL_BREAK_EVENT)
+                database.send_signal(
+                    signal.CTRL_BREAK_EVENT
+                    if PLATFORM == 'windows'
+                    else signal.SIGINT
+                )
 
             raise err
 
@@ -141,7 +140,11 @@ def main() -> None:
         wait_port('127.0.0.1', 8000, backend)
     except TimeoutError as err:
         if backend:
-            backend.send_signal(signal.CTRL_BREAK_EVENT)
+            backend.send_signal(
+                signal.CTRL_BREAK_EVENT
+                if PLATFORM == 'windows'
+                else signal.SIGINT
+            )
 
         raise err
 

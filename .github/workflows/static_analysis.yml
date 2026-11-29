@@ -53,8 +53,11 @@ jobs:
       - name: Install ruff
         run: pip install ruff
 
-      - name: Run ruff
-        run: ruff .
+      - name: Run ruff check
+        run: ruff check .
+
+      - name: Run ruff format
+      - run: ruff format --check .
 
   type-check:
     name: Type Checking

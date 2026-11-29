@@ -1,4 +1,4 @@
-name: Static Tests
+name: Static Analysis
 
 on:
   push:
@@ -13,7 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  static-analysis:
+  security-analysis:
+    name: Security Analysis
     runs-on: ubuntu-latest
 
     steps:
@@ -25,19 +26,53 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install dependencies
-        run: pip install ruff mypy bandit
+      - name: Install Bandit
+        run: pip install bandit
 
       - name: Verify requirements.txt
         uses: pypa/gh-action-pip-audit@v1.1.0
         with:
           inputs: backend/requirements.txt
 
+      - name: Run bandit
+        run: bandit -r .
+
+jobs:
+  code-quality:
+    name: Code quality
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: pip install ruff
+
       - name: Run ruff
         run: ruff .
 
+jobs:
+  type-check:
+    name: Type Checking
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install mypy
+        run: pip install mypy
+
       - name: Run mypy
         run: mypy .
-
-      - name: Run bandit
-        run: bandit -r .

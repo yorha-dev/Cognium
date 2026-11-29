@@ -37,7 +37,6 @@ jobs:
       - name: Run bandit
         run: bandit -r .
 
-jobs:
   code-quality:
     name: Code quality
     runs-on: ubuntu-latest
@@ -57,7 +56,6 @@ jobs:
       - name: Run ruff
         run: ruff .
 
-jobs:
   type-check:
     name: Type Checking
     runs-on: ubuntu-latest

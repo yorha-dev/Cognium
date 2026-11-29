@@ -1,0 +1,43 @@
+name: Static Tests
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_reqquest:
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-analysis:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install ruff mypy bandit
+
+      - name: Verify requirements.txt
+        uses: pypa/gh-action-pip-audit@v1.1.0
+        with:
+          inputs: backend/requirements.txt
+
+      - name: Run ruff
+        run: ruff .
+
+      - name: Run mypy
+        run: mypy .
+
+      - name: Run bandit
+        run: bandit -r .

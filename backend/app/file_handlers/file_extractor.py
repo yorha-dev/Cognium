@@ -20,9 +20,6 @@ class FileExtractor(ABC):
         ...
 
 class PdfExtractor(FileExtractor):
-    _file = None
-    _path = ''
-
     def __init__(self, path: str):
         self._path = path
 
@@ -34,7 +31,7 @@ class PdfExtractor(FileExtractor):
     def get_info(self) -> dict:
         ...
 
-    def get_pages(self) -> dict:
+    def get_pages(self) -> list[dict]:
         result = []
 
         for page in self._file:
@@ -57,12 +54,15 @@ class PdfExtractor(FileExtractor):
             )
 
 class PlainTxtExtractor(FileExtractor):
-    def __init__(self, path):
+    _file = None
+
+    def __init__(self, path) -> None:
         self._path = path
         self._file = open(path, encoding="utf-8")
 
-    def __del__(self):
-        self._file.close()
+    def __del__(self) -> None:
+        if self._file is not None:
+            self._file.close()
 
     @override
     def get_section(self):

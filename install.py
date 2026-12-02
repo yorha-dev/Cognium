@@ -119,7 +119,7 @@ def install_frontend() -> None:
                 if not (frontend_tmp / 'index.html').exists():
                     raise SystemExit(error('Could not extract frontend package'))
 
-                
+
                 # Backup existent files
                 if (frontend_path / 'index.html').exists():
                     print(warning("Making backup of existing frontend..."))

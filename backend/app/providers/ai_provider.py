@@ -14,13 +14,6 @@ class AIProvider(ABC):
     _model_path = None
     _model = None
 
-    @classmethod
-    def instance(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-
-        return cls._instance
-
     @property
     def name(self):
         ...
@@ -37,8 +30,8 @@ class AIProvider(ABC):
             return
 
         self.dispose_model()
-        self._load(**config)
         self._model_name = model_name
+        self._load(**config)
 
     @abstractmethod
     def _load(self, **config) -> None:
@@ -47,12 +40,14 @@ class AIProvider(ABC):
     def dispose_model(self) -> None:
         if self._model is not None:
             del self._model
+            self._model = None
             self._model_path = None
             self._model_name = ''
 
     @abstractmethod
     def generate(self, model_name: str, **config):
         ...
+
 
 class AIRegistry:
     _instance = None
@@ -64,12 +59,18 @@ class AIRegistry:
 
         return cls._instance
 
-    def register(self, provider: AIProvider):
+    def register(self, provider: AIProvider) -> None:
+        if not isinstance(provider, AIProvider):
+            raise ValueError("provider is not instance of AIProvider")
+
         self._providers[provider.name] = provider
 
     @property
     def providers(self):
         return self._providers.keys()
 
-    def get(self, provider_name: str):
+    def get(self, provider_name: str) -> AIProvider | None:
+        if not self._providers.get(provider_name, None):
+            return None
+
         return self._providers[provider_name]

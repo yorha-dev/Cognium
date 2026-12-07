@@ -1,3 +1,5 @@
+from typing import override
+
 import base64
 import os
 import traceback
@@ -10,10 +12,6 @@ from llama_cpp import Llama
 
 from providers.ai_provider import AIProvider, ModelResponse
 
-try:
-    from typing import override
-except ImportError:
-    from typing import override
 
 class LlamacppProvider(AIProvider):
     _instance = None
@@ -93,6 +91,12 @@ class LlamacppProvider(AIProvider):
                 verbose=False
             )
 
+        if 'mtmd' in model_path:
+            return lcf.MTMDChatHandler(
+                clip_model_path=mmproj_path,
+                verbose=False
+            )
+
     @override
     def _load(self, **config) -> None:
         temp_path = os.path.join(
@@ -100,6 +104,8 @@ class LlamacppProvider(AIProvider):
             'Text',
             self._model_name
         )
+
+        print(temp_path)
 
         for file in os.listdir(temp_path):
             name = file.lower()

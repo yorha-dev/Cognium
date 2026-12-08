@@ -258,12 +258,12 @@ async def upload_files(
     data: list[UploadFile] = File(...)
 ):
     data_dir = PATH[0] if PATH[0] else PATH[1]
-    
+
     uploads_path = os.path.join(data_dir, 'Upload')
 
     if not os.path.exists(uploads_path):
         os.makedirs(uploads_path, exist_ok=True)
-    
+
     for file in data:
         filename = file.filename.split(PLATFORM_SLASH)[-1]
 

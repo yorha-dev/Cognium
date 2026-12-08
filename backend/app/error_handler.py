@@ -54,7 +54,7 @@ class ErrorHandler:
             return
 
         self._loop = asyncio.get_running_loop()
-        self._queue = asyncio.Queue()
+        self._queue = asyncio.Queue(maxsize=10)
         self._sender = sender
         self._task = asyncio.create_task(self._dispatch())
 
@@ -119,8 +119,8 @@ class ErrorHandler:
         if self._task is not None:
             self._task.cancel()
 
-        with contextlib.suppress(asyncio.CancelledError):
-            await self._task
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
 
         self._task = None
         self._queue = None

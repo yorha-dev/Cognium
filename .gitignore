@@ -6,5 +6,15 @@ __pycache__/
 DATA/
 frontend/
 
+# IDEs
+.idea/
+.vscode/
+
+# Environment variables
 .src
 .env
+
+# Python coverage
+.coverage
+.coverage.*
+htmlcov/

@@ -1,0 +1,888 @@
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch, call
+
+import asyncio
+import pytest
+import json
+
+from backend.app.agent import agent_module
+from backend.app.agent.agent_module import (
+    AgentStatus,
+    AgentResponse,
+    AgentState,
+    AgentExcutor,
+    DecissorResponse
+)
+
+
+# Fixtures
+
+
+@pytest.fixture
+def provider():
+    """Fixture to simulate a provider"""
+    return MagicMock()
+
+
+@pytest.fixture
+def memory():
+    """Fixture to simulate memory"""
+    return MagicMock()
+
+
+@pytest.fixture
+def tool_registry():
+    """Fixture to simulate ToolRegistry"""
+    return MagicMock()
+
+
+@pytest.fixture
+def mcp_registry():
+    """Fixture to simulate MCPRegistry"""
+    return MagicMock()
+
+
+@pytest.fixture
+def executor(provider, memory, tool_registry, mcp_registry):
+    """Fixture to initalize an instace of AgentExecutor"""
+    with (
+        patch.object(agent_module, "AIRegistry") as ai_registry,
+        patch.object(agent_module, "ToolRegistry") as tools,
+        patch.object(agent_module, "MCPClientRegistry") as mcp,
+        patch.object(agent_module, "AgentMemory", return_value=memory),
+    ):
+
+        ai_registry.return_value.get.return_value = provider
+        tools.return_value = tool_registry
+        mcp.return_value = mcp_registry
+
+        instance = AgentExcutor()
+
+        return instance
+
+
+@pytest.fixture
+def inference_response():
+    """Fixture to simulate inference response from the decisor"""
+    return SimpleNamespace(
+        content={
+            "content": json.dumps({
+                "tool_name": "answer",
+                "parameters": {}
+            })
+        }
+    )
+
+
+@pytest.fixture
+def final_chunks():
+    """Fixture to simulate streamed response chunks"""
+    return [
+        SimpleNamespace(
+            content="Final ",
+            metadata={}
+        ),
+        SimpleNamespace(
+            content="answer.",
+            metadata={}
+        ),
+        SimpleNamespace(
+            content="",
+            metadata={"finish_reason": "stop"}
+        ),
+    ]
+
+
+# AgentResponse
+
+
+class TestAgentResponse:
+    def test_create_response(self):
+        """Creates a response"""
+        response = AgentResponse(content="Hello")
+
+        assert response.content == "Hello"
+        assert response.attachments == []
+
+    def test_create_response_with_attachments(self):
+        """Creates a response with attachments"""
+        attachments = [{"name": "image.png"}]
+
+        response = AgentResponse(
+            content="Generated image",
+            attachments=attachments
+        )
+
+        assert response.content == "Generated image"
+        assert response.attachments == attachments
+
+    def test_default_attachments_are_independent(self):
+        """Test if default attachments are independent"""
+        first = AgentResponse(content="First")
+        second = AgentResponse(content="Second")
+
+        first.attachments.append({"name": "test.png"})
+
+        assert second.attachments == []
+
+
+# AgentState
+
+
+class TestAgentState:
+    def test_default_state(self):
+        """Test default state"""
+        state = AgentState()
+
+        assert state.messages == []
+        assert state.status == AgentStatus.RUNNING
+        assert state.iteration == 0
+
+    def test_custom_state(self):
+        """Test state modification"""
+        messages = [{"role": "user", "content": "Hello"}]
+
+        state = AgentState(
+            messages=messages,
+            status=AgentStatus.COMPLETED,
+            iteration=3
+        )
+
+        assert state.messages == messages
+        assert state.status == AgentStatus.COMPLETED
+        assert state.iteration == 3
+
+    def test_default_messages_are_independent(self):
+        """Test if messages are independent"""
+        first = AgentState()
+        second = AgentState()
+
+        first.messages.append({"role": "user", "content": "Hello"})
+
+        assert second.messages == []
+
+
+# DecissorResponse
+
+
+class TestDecissorResponse:
+    def test_parse_tool_name_and_parameters(self):
+        content = json.dumps({
+            "tool_name": "rag",
+            "parameters": {
+                "query": "Test query",
+                "top_k": 5
+            }
+        })
+
+        response = DecissorResponse(content)
+
+        assert response.tool_name == "rag"
+        assert response.parameters == {
+            "query": "Test query",
+            "top_k": 5
+        }
+
+    @pytest.mark.parametrize(
+        "parameter_key",
+        ["parameters", "params", "tool_args", "tool_input"]
+    )
+    def test_parse_parameter_aliases(self, parameter_key):
+        parameters = {"query": "test"}
+
+        content = json.dumps({
+            "tool_name": "rag",
+            parameter_key: parameters
+        })
+
+        response = DecissorResponse(content)
+
+        assert response.parameters == parameters
+
+    def test_parse_answer_action(self):
+        content = json.dumps({
+            "tool_name": "answer",
+            "parameters": {}
+        })
+
+        response = DecissorResponse(content)
+
+        assert response.tool_name == "answer"
+        assert response.parameters == {}
+
+    def test_parse_without_tool_name(self):
+        response = DecissorResponse(
+            json.dumps({"parameters": {"query": "test"}})
+        )
+
+        assert response.tool_name == ""
+
+    def test_parse_without_parameters(self):
+        response = DecissorResponse(
+            json.dumps({"tool_name": "answer"})
+        )
+
+        assert response.tool_name == "answer"
+        assert response.parameters == {}
+
+    def test_invalid_json_raises_exception(self):
+        with pytest.raises(json.JSONDecodeError):
+            DecissorResponse("{invalid json}")
+
+    def test_to_map(self):
+        parameters = {"query": "test"}
+
+        response = DecissorResponse(
+            json.dumps({
+                "tool_name": "rag",
+                "parameters": parameters
+            })
+        )
+
+        assert response.to_map() == {
+            "tool_name": "rag",
+            "parameters": parameters
+        }
+
+
+# AgentExecutor initializtion
+
+
+class TestAgentExecutorInitialization:
+    def test_initialization(self, executor, provider, memory):
+        assert executor.provider is provider
+        assert executor.memory is memory
+
+        assert executor.state.status == AgentStatus.RUNNING
+        assert executor.state.iteration == 0
+        assert executor.state.messages == []
+
+    def test_provider_selection(self, executor):
+        assert executor.provider is not None
+
+
+# AgentExecutor.decide()
+
+
+class TestAgentExecutorDecide:
+    def test_generate_decision(self, executor, provider):
+        provider.generate.return_value = "decision"
+
+        result = executor.decide(
+            model_name="test-model",
+            temperature=0.2
+        )
+
+        assert result == "decision"
+
+        provider.generate.assert_called_once()
+
+        kwargs = provider.generate.call_args.kwargs
+
+        assert kwargs["model_name"] == "test-model"
+        assert kwargs["tool_choice"] == "auto"
+        assert kwargs["stream"] is False
+        assert kwargs["response_format"] == {
+            "type": "json_object"
+        }
+        assert kwargs["temperature"] == 0.2
+
+    def test_decision_includes_system_message(self, executor, provider):
+        executor.state.messages = [
+            {
+                "role": "system",
+                "content": "system prompt (must not apear on decission ctx)"},
+            {"role": "user", "content": "Hello"}
+        ]
+
+        executor.decide("test-model")
+
+        messages = provider.generate.call_args.kwargs["messages"]
+
+        assert len(messages) > 1
+        assert messages[0]["role"] == "system"
+        assert "(must not apear on decission ctx)" not in messages[0]["content"]
+
+        assert messages[1] == {
+            "role": "user",
+            "content": "Hello"
+        }
+
+    def test_decision_includes_memory_retrieval(self, executor, provider):
+        executor.decide("test-model")
+
+        tools = provider.generate.call_args.kwargs["tools"]
+
+        tool_names = [
+            tool["function"]["name"]
+            for tool in tools
+        ]
+
+        assert "memory_retrieval" in tool_names
+
+    def test_decision_includes_answer_tool(self, executor, provider):
+        executor.decide("test-model")
+
+        tools = provider.generate.call_args.kwargs["tools"]
+
+        tool_names = [
+            tool["function"]["name"]
+            for tool in tools
+        ]
+
+        assert "answer" in tool_names
+
+    def test_decision_includes_registered_tools(
+        self,
+        executor,
+        provider,
+        tool_registry
+    ):
+        registered_tool = {
+            "type": "function",
+            "function": {
+                "name": "test_tool"
+            }
+        }
+
+        tool_registry.tools = [
+            ("test_tool", SimpleNamespace(
+                get_use_schema=registered_tool
+            ))
+        ]
+
+        executor.decide("test-model")
+
+        tools = provider.generate.call_args.kwargs["tools"]
+
+        assert registered_tool in tools
+
+    def test_decision_includes_mcp_tools(
+        self,
+        executor,
+        provider,
+        mcp_registry
+    ):
+        mcp_registry.providers = [
+            SimpleNamespace(
+                get_use_schema=[{
+                    "type": "function",
+                    "function": {
+                        "name": "mcp_test"
+                    }
+                }]
+            )
+        ]
+
+        executor.decide("test-model")
+
+        tools = provider.generate.call_args.kwargs["tools"]
+
+        tool_names = [
+            tool["function"]["name"]
+            for tool in tools
+        ]
+
+        assert "mcp_test" in tool_names
+
+    def test_provider_exception_is_propagated(self, executor, provider):
+        provider.generate.side_effect = RuntimeError("Inference error")
+
+        with pytest.raises(RuntimeError):
+            executor.decide("test-model")
+
+
+# AgentExecutor.answer()
+
+
+class TestAgentExecutorAnswer:
+    def test_answer_delegates_to_provider(self, executor):
+        provider = MagicMock()
+        provider.generate.return_value = "response"
+
+        result = executor.answer(
+            provider,
+            model_name="test-model",
+            messages=[]
+        )
+
+        assert result == "response"
+
+        provider.generate.assert_called_once_with(
+            model_name="test-model",
+            messages=[]
+        )
+
+
+# AgentExecutor.exec_tool()
+
+
+class TestAgentExecutorExecTool:
+    def test_execute_local_tool(self, executor):
+        tool = MagicMock()
+        tool.exec.return_value = "result"
+
+        executor.tools.get.return_value = tool
+
+        result = executor.exec_tool(
+            "test_tool",
+            query="hello"
+        )
+
+        assert result == "result"
+
+        tool.exec.assert_called_once_with(query="hello")
+
+    def test_execute_nonexistent_tool(self, executor, tool_registry):
+        tool_registry.get.return_value = "Tool not found"
+
+        result = executor.exec_tool("unknown_tool")
+
+        assert result is None
+
+    def test_execute_mcp_tool(
+        self,
+        executor,
+        mcp_registry
+    ):
+        mcp_client = MagicMock()
+        mcp_client.server_name = "filesystem"
+
+        mcp_registry.providers = [mcp_client]
+
+        expected = {"content": "file content"}
+
+        with patch.object(
+            agent_module.asyncio,
+            "run",
+            return_value=expected
+        ) as run:
+            result = executor.exec_tool(
+                "filesystem_read_file",
+                path="/tmp/test.txt"
+            )
+
+        assert result == expected
+
+        run.assert_called_once()
+
+    def test_mcp_tool_receives_parameters(
+        self,
+        executor,
+        mcp_registry
+    ):
+        mcp_client = MagicMock()
+        mcp_client.server_name = "filesystem"
+
+        mcp_registry.providers = [mcp_client]
+
+        with patch.object(agent_module.asyncio, "run"):
+            executor.exec_tool(
+                "filesystem_read_file",
+                path="/tmp/test.txt"
+            )
+
+        mcp_client.call_tool.assert_called_once_with(
+            "filesystem_read_file",
+            {"path": "/tmp/test.txt"}
+        )
+
+    def test_local_tool_is_not_called_when_mcp_matches(
+        self,
+        executor,
+        tool_registry,
+        mcp_registry
+    ):
+        mcp_client = MagicMock()
+        mcp_client.server_name = "filesystem"
+
+        mcp_registry.providers = [mcp_client]
+
+        with patch.object(agent_module.asyncio, "run"):
+            executor.exec_tool("filesystem_read_file")
+
+        tool_registry.get.assert_not_called()
+
+
+# AgentExecutor.process()
+
+
+class TestAgentExecutorProcess:
+    def test_process_completes_with_answer(
+        self,
+        executor,
+        provider,
+        memory,
+        final_chunks
+    ):
+        ctx = [
+            {"role": "user", "content": "Hello"}
+        ]
+
+        decision = SimpleNamespace(
+            content={
+                "content": json.dumps({
+                    "tool_name": "answer",
+                    "parameters": {}
+                })
+            }
+        )
+
+        executor.decide = Mock(return_value=decision)
+
+        provider.generate.return_value = iter(final_chunks)
+
+        result = list(
+            executor.process("test-model", ctx)
+        )
+
+        assert "".join(item.content for item in result) == "Final answer."
+
+        assert executor.state.status == AgentStatus.COMPLETED
+        assert executor.state.iteration == 0
+
+        memory.decide_to_memorize.assert_called_once()
+
+    def test_process_executes_local_tool(
+        self,
+        executor,
+        provider
+    ):
+        ctx = [
+            {"role": "user", "content": "Search something"}
+        ]
+
+        tool_decision = SimpleNamespace(
+            content={
+                "content": json.dumps({
+                    "tool_name": "rag",
+                    "parameters": {"query": "Cognium"}
+                })
+            }
+        )
+
+        answer_decision = SimpleNamespace(
+            content={
+                "content": json.dumps({
+                    "tool_name": "answer",
+                    "parameters": {}
+                })
+            }
+        )
+
+        executor.decide = Mock(
+            side_effect=[tool_decision, answer_decision]
+        )
+
+        executor.exec_tool = Mock(
+            return_value=json.dumps({
+                "content": "Search result"
+            })
+        )
+
+        provider.generate.return_value = iter([])
+
+        list(executor.process("test-model", ctx))
+
+        executor.exec_tool.assert_called_once_with(
+            tool_name="rag",
+            query="Cognium"
+        )
+
+        assert executor.state.status == AgentStatus.COMPLETED
+
+    def test_process_executes_memory_retrieval(
+        self,
+        executor,
+        memory,
+        provider
+    ):
+        retrieval_decision = SimpleNamespace(
+            content={
+                "content": json.dumps({
+                    "tool_name": "memory_retrieval",
+                    "parameters": {"query": "User preferences"}
+                })
+            }
+        )
+
+        answer_decision = SimpleNamespace(
+            content={
+                "content": json.dumps({
+                    "tool_name": "answer",
+                    "parameters": {}
+                })
+            }
+        )
+
+        executor.decide = Mock(
+            side_effect=[retrieval_decision, answer_decision]
+        )
+
+        memory.memory_retrieval.return_value = json.dumps({
+            "content": "Retrieved memory"
+        })
+
+        provider.generate.return_value = iter([])
+
+        list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Hello"}]
+            )
+        )
+
+        memory.memory_retrieval.assert_called_once_with(
+            query="User preferences"
+        )
+
+    def test_process_handles_image_attachments(
+        self,
+        executor,
+        provider
+    ):
+        image_decision = SimpleNamespace(
+            content={
+                "content": json.dumps({
+                    "tool_name": "generate_image",
+                    "parameters": {"prompt": "A robot"}
+                })
+            }
+        )
+
+        answer_decision = SimpleNamespace(
+            content={
+                "content": json.dumps({
+                    "tool_name": "answer",
+                    "parameters": {}
+                })
+            }
+        )
+
+        executor.decide = Mock(
+            side_effect=[image_decision, answer_decision]
+        )
+
+        executor.exec_tool = Mock(
+            return_value=json.dumps({
+                "content": {
+                    "image_name": "robot.png"
+                }
+            })
+        )
+
+        provider.generate.return_value = iter([
+            SimpleNamespace(
+                content="Image generated",
+                metadata={}
+            )
+        ])
+
+        result = list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Generate an image"}]
+            )
+        )
+
+        assert executor.state.status == AgentStatus.COMPLETED
+        assert len(result) == 1
+        assert result[0].content == "Image generated"
+        assert result[0].attachments == [
+            {"name": "robot.png"}
+        ]
+
+    def test_process_handles_memory_module_exception(
+        self,
+        executor,
+        memory,
+        provider
+    ):
+        memory.decide_to_memorize.side_effect = RuntimeError(
+            "Memory error"
+        )
+
+        executor.decide = Mock(
+            return_value=SimpleNamespace(
+                content={
+                    "content": json.dumps({
+                        "tool_name": "answer",
+                        "parameters": {}
+                    })
+                }
+            )
+        )
+
+        provider.generate.return_value = iter([])
+
+        with patch.object(agent_module, "ErrorHandler") as handler:
+
+            list(
+                executor.process(
+                    "test-model",
+                    [{"role": "user", "content": "Hello"}]
+                )
+            )
+
+            handler.return_value.register.assert_called_once()
+
+    def test_process_handles_inference_exception(
+        self,
+        executor,
+        provider
+    ):
+        executor.decide = Mock(
+            side_effect=RuntimeError("Inference error")
+        )
+
+        with patch.object(agent_module, "ErrorHandler") as handler:
+            result = list(
+                executor.process(
+                    "test-model",
+                    [{"role": "user", "content": "Hello"}]
+                )
+            )
+
+        assert executor.state.status == AgentStatus.FAILED
+
+        handler.return_value.register.assert_called_once()
+
+        assert any(
+            "Inference error" in message["content"]
+            for message in executor.state.messages
+        )
+
+        assert not result
+
+    def test_process_respects_max_repetitions(
+        self,
+        executor,
+        provider,
+        monkeypatch
+    ):
+        monkeypatch.setattr(
+            agent_module,
+            "MAX_REPETITIONS",
+            2
+        )
+
+        tool_decision = SimpleNamespace(
+            content={
+                "content": json.dumps({
+                    "tool_name": "rag",
+                    "parameters": {"query": "test"}
+                })
+            }
+        )
+
+        executor.decide = Mock(return_value=tool_decision)
+        executor.exec_tool = Mock(
+            return_value=json.dumps({"content": "result"})
+        )
+
+        provider.generate.return_value = iter([])
+
+        list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Search"}]
+            )
+        )
+
+        assert executor.decide.call_count == 2
+        assert executor.exec_tool.call_count == 2
+
+        assert executor.state.status == AgentStatus.COMPLETED
+        assert executor.state.iteration == 0
+
+    def test_process_forwards_generation_config(
+        self,
+        executor,
+        provider
+    ):
+        executor.decide = Mock(
+            return_value=SimpleNamespace(
+                content={
+                    "content": json.dumps({
+                        "tool_name": "answer",
+                        "parameters": {}
+                    })
+                }
+            )
+        )
+
+        provider.generate.return_value = iter([])
+
+        list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Hello"}],
+                temperature=0.5
+            )
+        )
+
+        provider.generate.assert_called_once()
+
+        assert (
+            provider.generate.call_args.kwargs["temperature"] == 0.5
+        )
+
+    def test_process_resets_iteration_after_completion(
+        self,
+        executor,
+        provider
+    ):
+        executor.state.iteration = 5
+
+        executor.decide = Mock(
+            return_value=SimpleNamespace(
+                content={
+                    "content": json.dumps({
+                        "tool_name": "answer",
+                        "parameters": {}
+                    })
+                }
+            )
+        )
+
+        provider.generate.return_value = iter([])
+
+        list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Hello"}]
+            )
+        )
+
+        assert executor.state.iteration == 0
+
+    def test_process_uses_empty_attachment_list_by_default(
+        self,
+        executor,
+        provider,
+        final_chunks
+    ):
+        executor.decide = Mock(
+            return_value=SimpleNamespace(
+                content={
+                    "content": json.dumps({
+                        "tool_name": "answer",
+                        "parameters": {}
+                    })
+                }
+            )
+        )
+
+        provider.generate.return_value = iter(final_chunks)
+
+        result = list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Hello"}]
+            )
+        )
+
+        assert all(
+            item.attachments == []
+            for item in result
+        )

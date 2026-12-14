@@ -1,16 +1,19 @@
-import asyncio
-import json
-import traceback
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
+
+import asyncio
+import json
+import traceback
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from providers import AIProvider, AIRegistry, MCPClientRegistry, ToolRegistry
 
 from .memory_module import AgentMemory
 
+
 MAX_REPETITIONS = 8
+
 
 class AgentStatus(Enum):
     RUNNING = 'running'
@@ -18,10 +21,12 @@ class AgentStatus(Enum):
     FAILED = 'failed'
     CANCELED = 'canceled'
 
+
 @dataclass
 class AgentResponse:
     content: str
     attachments: list[dict[str, str]] = field(default_factory=list)
+
 
 class DecissorResponse:
     _tool_name = ''
@@ -60,12 +65,14 @@ class DecissorResponse:
             'parameters': self._parameters
         }
 
+
 @dataclass
 class AgentState:
     messages: list[dict[str, Any]] = field(default_factory=list)
 
     status: Any | None = AgentStatus.RUNNING
     iteration: int = 0
+
 
 class AgentExcutor:
     def __init__(self):
@@ -97,7 +104,11 @@ class AgentExcutor:
             }
             """
         }]
-        ctx.extend(self.state.messages[1:])
+
+        if self.state.messages and self.state.messages[0].get("role") == "system":
+            ctx.extend(self.state.messages[1:])
+        else:
+            ctx.extend(self.state.messages)
 
         tool_list = [tool[1].get_use_schema for tool in self.tools.tools]
 
@@ -144,7 +155,7 @@ class AgentExcutor:
         })
 
         decision = self.provider.generate(
-            model_name,
+            model_name=model_name,
             messages=ctx,
             tools=tool_list,
             tool_choice='auto',
@@ -163,7 +174,7 @@ class AgentExcutor:
             if mcp.server_name in tool_name:
                 return asyncio.run(mcp.call_tool(tool_name, params))
 
-        tool = ToolRegistry().get(tool_name)
+        tool = self.tools.get(tool_name)
         if isinstance(tool, str):
             return None
 
@@ -174,9 +185,9 @@ class AgentExcutor:
 
         self.state.messages = ctx
         self.state.status = AgentStatus.RUNNING
-        
+
         try:
-            self.memory.decide_to_memorize(ctx, model_name, **cfg)
+            self.memory.decide_to_memorize(self.state.messages, model_name, **cfg)
         except Exception as err:
             ErrorHandler().register(
                 category=ErrorCategory.INFERENCE,
@@ -195,10 +206,10 @@ class AgentExcutor:
                 self.state.status = AgentStatus.COMPLETED
                 break
 
-            decision = self.decide(model_name, **cfg)
-            print(f"\033[92m[AGENT]\033[0m {decision.content['content']}")
-
             try:
+                decision = self.decide(model_name, **cfg)
+                print(f"\033[92m[AGENT]\033[0m {decision.content['content']}")
+
                 py_obj = DecissorResponse(decision.content['content'])
 
                 if py_obj.tool_name in ('', 'answer'):
@@ -260,7 +271,12 @@ class AgentExcutor:
         if self.state.status in (AgentStatus.COMPLETED, AgentStatus.FAILED):
             self.state.iteration = 0
 
-            generator = self.answer(self.provider, model_name=model_name, messages=ctx, **cfg)
+            generator = self.answer(
+                self.provider,
+                model_name=model_name,
+                messages=self.state.messages,
+                **cfg
+            )
 
             for chunk in generator:
                 if chunk.metadata and chunk.metadata.get('finish_reason') == 'stop':

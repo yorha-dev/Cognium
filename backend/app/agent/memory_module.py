@@ -5,8 +5,10 @@ import database as db
 from config import PLATFORM_SLASH, check_cfg_file
 from providers import AIProvider, AIRegistry
 
+
 GREEN = '\033[92m'
 DEFAULT = '\033[0m'
+
 
 class AgentMemory:
     _provider = None
@@ -25,7 +27,10 @@ class AgentMemory:
                 AIRegistry().get('llamacpp').instance().get_model_path()
             ).split(PLATFORM_SLASH)[-1]
 
-    def decide_to_memorize(self, messages, model_name, **cfg):
+    def decide_to_memorize(self, messages: list[dict], model_name: str, **cfg) -> None:
+        if not messages:
+            return
+
         ctx = [{
             'role': 'system',
             'content': """
@@ -59,10 +64,14 @@ class AgentMemory:
             }
             """
         }]
-        ctx.extend(messages[1:])
+
+        if messages[0].get('role') == 'system':
+            ctx.extend(messages[1:])
+        else:
+            ctx.extend(messages)
 
         response = self._provider.generate(
-            model_name,
+            model_name=model_name,
             messages=ctx,
             response_format={"type": "json_object"},
             stream=False,
@@ -74,10 +83,11 @@ class AgentMemory:
         if resp_obj.get('memo') is not None:
             used_model = self._emb_model_name
 
-            embed_query = self._embedder.generate(self._emb_model_name, text=resp_obj['memo'])
+            embed_query = self._embedder.generate(used_model, text=resp_obj['memo'])
 
             # Search for similar memories
             mem_result = db.search_memory(embed_query, top_k=5)
+
             if mem_result:
                 # Use LLM to compare memories and see if memory will be created, updated or ignored
                 decision = self.compare_memories(
@@ -99,7 +109,7 @@ class AgentMemory:
                 if action.lower() == 'update':
                     for m in content:
                         embedding = self._embedder.generate(
-                            self._emb_model_name,
+                            used_model,
                             text=m['new_content']
                         )
 
@@ -116,7 +126,7 @@ class AgentMemory:
                 if action.lower() == 'create':
                     for m in content:
                         embedding = self._embedder.generate(
-                            self._emb_model_name,
+                            used_model,
                             text=m
                         )
 
@@ -129,14 +139,9 @@ class AgentMemory:
                         print(f'\n{GREEN}[MEMORY]{DEFAULT} CREATED: {saved}\n')
             else:
                 # Create a new memory if there is no saved memory
-                embedding = self._embedder.generate(
-                    self._emb_model_name,
-                    text=resp_obj['memo']
-                )
-
                 saved = db.create_memory(
                     content=resp_obj['memo'],
-                    embedding=embedding,
+                    embedding=embed_query,
                     used_model=used_model
                 )
 
@@ -197,7 +202,7 @@ class AgentMemory:
         })
 
         decision = self._provider.generate(
-            model_name,
+            model_name=model_name,
             messages=ctx,
             response_format={'type': 'json_object'},
             stream=False,
@@ -206,7 +211,7 @@ class AgentMemory:
 
         return decision.content['content']
 
-    def memory_retrieval(self, query):
+    def memory_retrieval(self, query: str):
         embed_query = self._embedder.generate(self._emb_model_name, text=query)
 
         # Retrieve memories from db

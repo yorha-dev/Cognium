@@ -1,0 +1,847 @@
+
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+import backend.app.providers.tool_provider as tool_provider
+from backend.app.database.db_operations.db_summary_operations import Document, Summary
+
+
+@pytest.fixture(autouse=True)
+def reset_tool_registry():
+    tool_provider.ToolRegistry._instance = None
+    tool_provider.ToolRegistry._tools = {}
+
+    tool_provider.RagTool._instance = None
+    tool_provider.SummarizeTool._instance = None
+    tool_provider.WebSearchTool._instance = None
+    tool_provider.WebFetchTool._instance = None
+    tool_provider.ImageGenTool._instance = None
+
+    yield
+
+    tool_provider.ToolRegistry._instance = None
+    tool_provider.ToolRegistry._tools = {}
+
+    tool_provider.RagTool._instance = None
+    tool_provider.SummarizeTool._instance = None
+    tool_provider.WebSearchTool._instance = None
+    tool_provider.WebFetchTool._instance = None
+    tool_provider.ImageGenTool._instance = None
+
+
+@pytest.fixture
+def document():
+    return Document(
+        id=1,
+        name="file.txt",
+        uri="/tmp/file.txt",
+        size=100
+    )
+
+
+class DummyTool(tool_provider.Tool):
+    @property
+    def get_name(self):
+        return "dummy"
+
+    @property
+    def get_use_schema(self):
+        return {"type": "function", "function": {"name": "dummy"}}
+
+    @property
+    def description(self):
+        return "Dummy tool"
+
+    def exec(self, **kwargs):
+        return kwargs
+
+
+class TestToolRegistry:
+    def test_registers_and_retrieves_tool(self):
+        registry = tool_provider.ToolRegistry()
+        tool = DummyTool()
+
+        registry.register(tool)
+
+        assert registry.get("dummy") is tool
+
+    def test_returns_error_for_unknown_tool(self):
+        registry = tool_provider.ToolRegistry()
+
+        assert registry.get("missing") == (
+            'Error: "missing" is not a valid tool.'
+        )
+
+    def test_exposes_registered_tools(self):
+        registry = tool_provider.ToolRegistry()
+        tool = DummyTool()
+
+        registry.register(tool)
+
+        assert registry.tools == [("dummy", tool)]
+
+    def test_registry_is_singleton(self):
+        assert tool_provider.ToolRegistry() is tool_provider.ToolRegistry()
+
+
+class TestRagTool:
+    def test_exposes_function_schema(self):
+        schema = tool_provider.RagTool().get_use_schema
+
+        assert schema["function"]["name"] == "rag"
+        assert schema["function"]["parameters"]["required"] == [
+            "file_name",
+            "query"
+        ]
+
+    def test_returns_file_not_found(self, document):
+        with patch.object(
+            tool_provider.db,
+            "get_document_by_name",
+            return_value=None
+        ), patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={"embedding_model": "embedding-model"}
+        ), patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry:
+            registry.return_value.get.return_value = MagicMock()
+
+            result = json.loads(
+                tool_provider.RagTool().exec(
+                    file_name="missing.txt",
+                    query="test"
+                )
+            )
+
+        assert result["content"] == "File not found."
+
+    def test_uses_existing_chunks_without_reprocessing_document(
+        self,
+        document
+    ):
+        chunks = [
+            {
+                "page": 0,
+                "index": 2,
+                "text": "Relevant content"
+            }
+        ]
+
+        embedder = MagicMock()
+        embedder.generate.return_value = [0.1, 0.2]
+
+        with patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={"embedding_model": "embedding-model"}
+        ), patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider.db,
+            "get_document_by_name",
+            return_value=document
+        ), patch.object(
+            tool_provider.db,
+            "get_chunks",
+            return_value=chunks
+        ), patch.object(
+            tool_provider.db,
+            "chunk_similarity_search",
+            return_value=chunks
+        ) as search, patch.object(
+            tool_provider,
+            "Extractor"
+        ) as extractor, patch.object(
+            tool_provider,
+            "chunker"
+        ) as chunker:
+            registry.return_value.get.return_value = embedder
+
+            result = json.loads(
+                tool_provider.RagTool().exec(
+                    file_name="file.txt",
+                    query="question",
+                    top_k=3
+                )
+            )
+
+        embedder.generate.assert_called_once_with(
+            "embedding-model",
+            text="question"
+        )
+
+        search.assert_called_once_with(
+            document.id,
+            [0.1, 0.2],
+            3
+        )
+
+        extractor.get.assert_not_called()
+        chunker.assert_not_called()
+
+        assert result["metadata"]["document"] == "file.txt"
+        assert result["metadata"]["chunks"] == 1
+        assert result["content"][0]["page"] == 1
+        assert result["content"][0]["text"] == "Relevant content"
+
+    def test_generates_embeddings_and_saves_chunks_when_missing(
+        self,
+        document
+    ):
+        chunk = SimpleNamespace(
+            page=0,
+            section=0,
+            index=0,
+            text="Document content"
+        )
+
+        embedder = MagicMock()
+        embedder.generate.side_effect = [
+            [0.1, 0.2],
+            [0.3, 0.4]
+        ]
+
+        with patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={"embedding_model": "embedding-model"}
+        ), patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider.db,
+            "get_document_by_name",
+            return_value=document
+        ), patch.object(
+            tool_provider.db,
+            "get_chunks",
+            return_value=[]
+        ), patch.object(
+            tool_provider,
+            "Extractor"
+        ) as extractor, patch.object(
+            tool_provider,
+            "chunker",
+            return_value=[chunk]
+        ), patch.object(
+            tool_provider.db,
+            "save_chunk"
+        ) as save_chunk, patch.object(
+            tool_provider.db,
+            "chunk_similarity_search",
+            return_value=[]
+        ) as search:
+            registry.return_value.get.return_value = embedder
+            extractor.get.return_value.get_section.return_value = "Section"
+
+            result = json.loads(
+                tool_provider.RagTool().exec(
+                    file_name="file.txt",
+                    query="question"
+                )
+            )
+
+        assert embedder.generate.call_args_list[0].args == (
+            "embedding-model",
+        )
+        assert embedder.generate.call_args_list[0].kwargs == {
+            "text": "Document content"
+        }
+
+        assert embedder.generate.call_args_list[1].args == (
+            "embedding-model",
+        )
+        assert embedder.generate.call_args_list[1].kwargs == {
+            "text": "question"
+        }
+
+        save_chunk.assert_called_once_with(
+            document_id=document.id,
+            page=0,
+            section=0,
+            model="embedding-model",
+            index=0,
+            text="Document content",
+            embedding=[0.1, 0.2]
+        )
+
+        search.assert_called_once_with(
+            document.id,
+            [0.3, 0.4],
+            5
+        )
+
+        assert result["content"] == []
+        assert result["metadata"]["chunks"] == 0
+
+    def test_uses_default_top_k(self, document):
+        embedder = MagicMock()
+        embedder.generate.return_value = [0.1, 0.2]
+
+        with patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={"embedding_model": "embedding-model"}
+        ), patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider.db,
+            "get_document_by_name",
+            return_value=document
+        ), patch.object(
+            tool_provider.db,
+            "get_chunks",
+            return_value=[{"index": 0}]
+        ), patch.object(
+            tool_provider.db,
+            "chunk_similarity_search",
+            return_value=[]
+        ) as search:
+            registry.return_value.get.return_value = embedder
+
+            tool_provider.RagTool().exec(
+                file_name="file.txt",
+                query="question"
+            )
+
+        assert search.call_args.args[2] == 5
+
+    def test_uses_model_path_when_embedding_model_is_not_configured(
+        self,
+        document
+    ):
+        embedder = MagicMock()
+        embedder.generate.return_value = [0.1, 0.2]
+
+        llamacpp = MagicMock()
+        llamacpp.get_model_path.return_value = (
+            "/models/embedding-model/model.gguf"
+        )
+
+        with patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={}
+        ), patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider,
+            "LlamacppProvider"
+        ) as provider, patch.object(
+            tool_provider.db,
+            "get_document_by_name",
+            return_value=document
+        ), patch.object(
+            tool_provider.db,
+            "get_chunks",
+            return_value=[{"index": 0}]
+        ), patch.object(
+            tool_provider.db,
+            "chunk_similarity_search",
+            return_value=[]
+        ):
+            registry.return_value.get.return_value = embedder
+            provider.instance.return_value = llamacpp
+
+            tool_provider.RagTool().exec(
+                file_name="file.txt",
+                query="question"
+            )
+
+        llamacpp.get_model_path.assert_called_once()
+
+
+class TestSummarizeTool:
+    def test_returns_file_not_found(self):
+        with patch.object(
+            tool_provider.db,
+            "get_document_by_name",
+            return_value=None
+        ):
+            result = json.loads(
+                tool_provider.SummarizeTool().exec(
+                    file_name="missing.txt"
+                )
+            )
+
+        assert result["content"] == "File not found."
+
+
+    def test_returns_cached_summary(self, document):
+        summary = Summary(
+            id=1,
+            document_id=document.id,
+            text="Cached"
+        )
+
+        with patch.object(
+            tool_provider.db,
+            "get_document_by_name",
+            return_value=document
+        ), patch.object(
+            tool_provider.db,
+            "get_summary",
+            return_value=summary
+        ) as get_summary, patch.object(
+            tool_provider,
+            "Extractor"
+        ) as extractor, patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry:
+            result = json.loads(
+                tool_provider.SummarizeTool().exec(
+                    file_name="file.txt"
+                )
+            )
+
+            get_summary.assert_called_once_with(
+                {"document_id": document.id}
+            )
+
+            extractor.get.assert_not_called()
+            registry.assert_not_called()
+
+        assert result["content"] == "Cached"
+        assert result["metadata"]["file_name"] == document.name
+
+
+    def test_generates_and_persists_summary(self, document):
+        model = MagicMock()
+        model.get_model_path.return_value = (
+            "/models/llama/model.gguf"
+        )
+
+        model.generate.side_effect = [
+            iter([
+                SimpleNamespace(content="Generated summary")
+            ]),
+            iter([
+                SimpleNamespace(content="Refined summary")
+            ])
+        ]
+
+        chunk = SimpleNamespace(text="Document content")
+
+        with patch.object(
+            tool_provider.db,
+            "get_document_by_name",
+            return_value=document
+        ), patch.object(
+            tool_provider.db,
+            "get_summary",
+            return_value=None
+        ), patch.object(
+            tool_provider,
+            "Extractor"
+        ) as extractor, patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider,
+            "chunker",
+            return_value=[chunk]
+        ), patch.object(
+            tool_provider.db,
+            "save_summary"
+        ) as save_summary:
+            extractor.get.return_value.get_section.return_value = "Section"
+            registry.return_value.get.return_value = model
+
+            result = json.loads(
+                tool_provider.SummarizeTool().exec(
+                    file_name="file.txt"
+                )
+            )
+
+        assert result["content"] == "Refined summary\n"
+
+        assert model.generate.call_count == 2
+
+        model.generate.assert_any_call(
+            "llama",
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a document summarization system. "
+                        "Summarize the supplied document directly. "
+                        "Do not output a template, schema, or instructions."
+                    )
+                },
+                {
+                    "role": "user",
+                    "content": "Document content"
+                }
+            ]
+        )
+
+        model.generate.assert_any_call(
+            "llama",
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a document summarization system. "
+                        "Summarize the supplied document directly. "
+                        "Do not output a template, schema, or instructions."
+                    )
+                },
+                {
+                    "role": "user",
+                    "content": "Generated summary\n"
+                }
+            ]
+        )
+
+        save_summary.assert_called_once_with(
+            document.id,
+            "Refined summary\n"
+        )
+
+    def test_generates_summary_from_multiple_chunks(self, document):
+        model = MagicMock()
+        model.get_model_path.return_value = "/models/llama/model.gguf"
+
+        model.generate.side_effect = [
+            iter([SimpleNamespace(content="Part 1")]),
+            iter([SimpleNamespace(content="Part 2")]),
+            iter([SimpleNamespace(content="Final")])
+        ]
+
+        chunks = [
+            SimpleNamespace(text="First chunk"),
+            SimpleNamespace(text="Second chunk")
+        ]
+
+        with patch.object(
+            tool_provider.db,
+            "get_document_by_name",
+            return_value=document
+        ), patch.object(
+            tool_provider.db,
+            "get_summary",
+            return_value=None
+        ), patch.object(
+            tool_provider,
+            "Extractor"
+        ) as extractor, patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider,
+            "chunker",
+            return_value=chunks
+        ), patch.object(
+            tool_provider.db,
+            "save_summary"
+        ) as save_summary:
+            extractor.get.return_value.get_section.return_value = "Section"
+            registry.return_value.get.return_value = model
+
+            result = json.loads(
+                tool_provider.SummarizeTool().exec(
+                    file_name="file.txt"
+                )
+            )
+
+        assert result["content"] == "Final\n"
+        assert model.generate.call_count == 3
+
+        refinement_call = model.generate.call_args_list[-1]
+
+        assert refinement_call.kwargs["messages"][1]["content"] == (
+            "Part 1\nPart 2\n"
+        )
+
+        save_summary.assert_called_once_with(
+            document.id,
+            "Final\n"
+        )
+
+
+class TestWebSearchTool:
+    def test_returns_message_when_query_is_missing(self):
+        with patch.object(
+            tool_provider,
+            "WebSearchRegistry"
+        ) as registry:
+            registry.return_value.get.return_value = MagicMock()
+
+            result = json.loads(
+                tool_provider.WebSearchTool().exec()
+            )
+
+        assert result["content"] == "No query to search"
+
+    def test_delegates_search_to_provider(self):
+        engine = MagicMock()
+        engine.search.return_value = [{"title": "Result"}]
+
+        with patch.object(
+            tool_provider,
+            "WebSearchRegistry"
+        ) as registry:
+            registry.return_value.get.return_value = engine
+
+            result = json.loads(
+                tool_provider.WebSearchTool().exec(
+                    query="Cognium",
+                    max_results=3
+                )
+            )
+
+        engine.search.assert_called_once_with(
+            query="Cognium",
+            max_results=3
+        )
+
+        assert result["content"] == [{"title": "Result"}]
+
+    def test_uses_default_max_results(self):
+        engine = MagicMock()
+        engine.search.return_value = []
+
+        with patch.object(
+            tool_provider,
+            "WebSearchRegistry"
+        ) as registry:
+            registry.return_value.get.return_value = engine
+
+            tool_provider.WebSearchTool().exec(
+                query="Cognium"
+            )
+
+        engine.search.assert_called_once_with(
+            query="Cognium",
+            max_results=10
+        )
+
+
+class TestWebFetchTool:
+    def test_returns_message_when_url_is_missing(self):
+        with patch.object(
+            tool_provider,
+            "WebFetchRegistry"
+        ) as registry:
+            registry.return_value.get.return_value = MagicMock()
+
+            result = json.loads(
+                tool_provider.WebFetchTool().exec()
+            )
+
+        assert result["content"] == "No URL to search"
+
+    def test_delegates_fetch_to_provider(self):
+        engine = MagicMock()
+        engine.fetch.return_value = SimpleNamespace(
+            url="https://example.com",
+            title="Example",
+            author="Author",
+            date="2026-01-01",
+            content="Page content"
+        )
+
+        with patch.object(
+            tool_provider,
+            "WebFetchRegistry"
+        ) as registry:
+            registry.return_value.get.return_value = engine
+
+            result = json.loads(
+                tool_provider.WebFetchTool().exec(
+                    url="https://example.com"
+                )
+            )
+
+        engine.fetch.assert_called_once_with(
+            url="https://example.com"
+        )
+
+        assert result["content"]["url"] == "https://example.com"
+        assert result["content"]["title"] == "Example"
+        assert result["content"]["author"] == "Author"
+        assert result["content"]["date"] == "2026-01-01"
+        assert result["content"]["page_text"] == "Page content"
+
+
+class TestImageGenTool:
+    def test_returns_error_when_generation_fails(self):
+        model = MagicMock()
+        model.generate.side_effect = RuntimeError("Generation failed")
+
+        with patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={"diffusion_model": "model"}
+        ), patch.object(
+            tool_provider,
+            "ErrorHandler"
+        ) as handler:
+            registry.return_value.get.return_value = model
+
+            result = json.loads(
+                tool_provider.ImageGenTool().exec(
+                    prompt="A robot"
+                )
+            )
+
+        assert result["content"] == "Error: while generating image."
+
+        handler.return_value.register.assert_called_once()
+
+        kwargs = handler.return_value.register.call_args.kwargs
+
+        assert kwargs["code"] == "IMAGE_GENERATION_ERROR"
+        assert kwargs["source"] == "image_gen_tool"
+
+    def test_saves_generated_image_and_registers_document(
+        self,
+        tmp_path
+    ):
+        image = MagicMock()
+        model = MagicMock()
+        model.generate.return_value = [image]
+
+        with patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={"diffusion_model": "model"}
+        ), patch.object(
+            tool_provider,
+            "PATH",
+            (str(tmp_path), None)
+        ), patch.object(
+            tool_provider.db,
+            "create_document"
+        ) as create_document, patch.object(
+            tool_provider.os.path,
+            "getsize",
+            return_value=1024
+        ):
+            registry.return_value.get.return_value = model
+
+            result = json.loads(
+                tool_provider.ImageGenTool().exec(
+                    prompt="A robot"
+                )
+            )
+
+        image_name = result["content"]["image_name"]
+
+        assert image_name.endswith(".png")
+
+        image.save.assert_called_once_with(
+            str(tmp_path / "Generated" / image_name),
+            format="PNG",
+            quality=100
+        )
+
+        create_document.assert_called_once_with(
+            name=image_name,
+            size=1024,
+            uri=str(tmp_path / "Generated" / image_name)
+        )
+
+        assert result["metadata"]["prompt"] == "A robot"
+
+    def test_returns_error_when_image_cannot_be_saved(self):
+        image = MagicMock()
+        image.save.side_effect = OSError("Disk full")
+
+        model = MagicMock()
+        model.generate.return_value = [image]
+
+        with patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={"diffusion_model": "model"}
+        ), patch.object(
+            tool_provider,
+            "PATH",
+            ("/tmp", None)
+        ), patch.object(
+            tool_provider,
+            "ErrorHandler"
+        ) as handler:
+            registry.return_value.get.return_value = model
+
+            result = json.loads(
+                tool_provider.ImageGenTool().exec(
+                    prompt="A robot"
+                )
+            )
+
+        assert result["content"] == "Failed to save image"
+
+        kwargs = handler.return_value.register.call_args.kwargs
+
+        assert kwargs["code"] == "SAVE_IMAGE_ERROR"
+        assert kwargs["source"] == "image_gen_tool"
+
+    def test_uses_second_path_when_first_path_is_unavailable(
+        self,
+        tmp_path
+    ):
+        image = MagicMock()
+        model = MagicMock()
+        model.generate.return_value = [image]
+
+        with patch.object(
+            tool_provider,
+            "AIRegistry"
+        ) as registry, patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={"diffusion_model": "model"}
+        ), patch.object(
+            tool_provider,
+            "PATH",
+            (None, str(tmp_path))
+        ), patch.object(
+            tool_provider.db,
+            "create_document"
+        ) as create_document, patch.object(
+            tool_provider.os.path,
+            "getsize",
+            return_value=512
+        ):
+            registry.return_value.get.return_value = model
+
+            result = json.loads(
+                tool_provider.ImageGenTool().exec(
+                    prompt="A robot"
+                )
+            )
+
+        image_name = result["content"]["image_name"]
+
+        expected_path = str(
+            tmp_path / "Generated" / image_name
+        )
+
+        image.save.assert_called_once_with(
+            expected_path,
+            format="PNG",
+            quality=100
+        )
+
+        assert create_document.call_args.kwargs["uri"] == expected_path

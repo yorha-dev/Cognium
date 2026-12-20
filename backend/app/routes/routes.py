@@ -89,20 +89,16 @@ async def websocket(ws: WebSocket):
                             "type": "content",
                             "content": {
                                 'chat_id': 0,
-                                'new_id': chat['id']
+                                'new_id': chat.id
                             }
                         }
                     )
 
                 db.add_message(
-                    chat['id'],
-                    {
-                        'id': None,
-                        'role': 'user',
-                        'content': request['content'],
-                        'attachments': request['attachments'],
-                        'timestamp': None
-                    }
+                    chat_id=chat.id,
+                    role='user',
+                    content=request['content'],
+                    attachments=request['attachments']
                 )
 
                 cfg = check_cfg_file()
@@ -112,7 +108,7 @@ async def websocket(ws: WebSocket):
                     'content': cfg['sys_prt']
                 }]
 
-                msgs = db.get_messages(chat['id'])
+                msgs = db.get_messages(chat.id)
 
                 if msgs is not None and len(msgs) > 0:
                     for m in msgs:
@@ -128,28 +124,24 @@ async def websocket(ws: WebSocket):
                 ).start()
 
                 msg = db.add_message(
-                    chat['id'],
-                    {
-                        'id': None,
-                        'role': 'assistant',
-                        'content': '',
-                        'attachments': [],
-                        'timestamp': None
-                    }
+                    chat_id=chat.id,
+                    role='assistant',
+                    content='',
+                    attachments=[]
                 )
 
                 if msg is not None:
                     await websocket_manager.send_json(ws, {
                         'type': "content",
-                        'content': msg
+                        'content': msg.model_dump()
                     })
                 else:
                     ErrorHandler().register(
                         category=ErrorCategory.DATABASE,
                         severity=ErrorSeverity.WARNING,
                         code="CREATE_MESSAGE_ERROR",
-                        detail=f"Unable to create message on chat {chat['id']}",
-                        description=f"Unable to create message on chat {chat['id']}",
+                        detail=f"Unable to create message on chat {chat.id}",
+                        description=f"Unable to create message on chat {chat.id}",
                         source="database",
                         traceback=traceback.format_exc()
                     )
@@ -178,8 +170,8 @@ async def websocket(ws: WebSocket):
                             ws, {
                                 "type": "content",
                                 "content": {
-                                    'id': msg['id'],
-                                    'chat_id': chat['id'],
+                                    'id': msg.id,
+                                    'chat_id': chat.id,
                                     'role': 'assistant',
                                     'status': 'generating',
                                     'content': piece.content,
@@ -197,22 +189,19 @@ async def websocket(ws: WebSocket):
                 tokens = len(LlamacppProvider().tokenize(resp))
 
                 db.update_message(
-                    chat['id'],
-                    {
-                        'id': msg['id'],
-                        'role': 'assistant',
-                        'content': resp,
-                        'attachments': atts,
-                        'timestamp': None,
-                    }
+                    chat_id=chat.id,
+                    msg_id=msg.id,
+                    role='assistant',
+                    content=resp,
+                    attachments=atts
                 )
 
                 await websocket_manager.send_json(
                     ws, {
                         "type": "content",
                         "content": {
-                            'id': msg['id'],
-                            'chat_id': chat['id'],
+                            'id': msg.id,
+                            'chat_id': chat.id,
                             'role': 'assistant',
                             'status': 'completed',
                             'metrics': {
@@ -241,10 +230,10 @@ async def get_file(file_name: str):
         )
 
     return FileResponse(
-        path=file['uri'],
+        path=file.uri,
         headers={
-            'Attachment-Id': str(file['id']),
-            'File-Name': file['name']
+            'Attachment-Id': str(file.id),
+            'File-Name': file.name
         }
     )
 
@@ -273,8 +262,8 @@ async def upload_files(
 
         file_path = os.path.join(uploads_path, filename)
 
-        file = db.get_document_by_name(filename)
-        if file:
+        file_from_db = db.get_document_by_name(filename)
+        if file_from_db:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"'{filename}' already exists"
@@ -292,14 +281,11 @@ async def upload_files(
                 detail=f"Error while handle file {file.filename} -> {err}"
             ) from err
 
-        saved = db.create_document({
-            'id': None,
-            'hash': None, # Make file hash here
-            'name': file.filename,
-            'size': file.size,
-            'uri': file_path,
-            'timestamp': None
-        })
+        saved = db.create_document(
+            name=file.filename,
+            size=file.size,
+            uri=file_path
+        )
 
         if not saved:
             os.remove(file_path)
@@ -572,7 +558,13 @@ async def get_chat(chat_id: int):
 
 @router.post("/chat/{chat_id}/message", status_code=status.HTTP_201_CREATED)
 async def save_message(chat_id: int, msg: MsgModelRequest):
-    result = db.add_message(chat_id=chat_id, data=msg.model_dump())
+    result = db.add_message(
+        chat_id=chat_id,
+        role=msg.role,
+        content=msg.content,
+        attachments=[]
+    )
+
     if result:
         return result
 

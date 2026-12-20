@@ -7,7 +7,7 @@ from database.db_conn import get_engine
 from database.db_schema import Chat
 
 
-def add_chat(title: str = None):
+def add_chat(title: str = None) -> Chat:
     new_chat = Chat(title=title)
 
     with Session(get_engine()) as session:
@@ -28,11 +28,14 @@ def add_chat(title: str = None):
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         session.refresh(new_chat)
 
-    return new_chat.model_dump()
+    return new_chat
 
-def update_chat(chat_id: int, title):
+
+def update_chat(chat_id: int, title: str) -> Chat | None:
     with Session(get_engine()) as session:
         result = session.exec(select(Chat).where(Chat.id == chat_id))
         chat = result.one_or_none()
@@ -59,9 +62,12 @@ def update_chat(chat_id: int, title):
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         session.refresh(chat)
 
-        return chat.model_dump()
+        return chat
+
 
 def delete_chat(chat_id: int) -> bool:
     with Session(get_engine()) as session:
@@ -84,19 +90,23 @@ def delete_chat(chat_id: int) -> bool:
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         return bool(session.get(Chat, chat_id) is None)
 
-def get_chats() -> list:
+
+def get_chats() -> list[Chat]:
     with Session(get_engine()) as session:
         chat_list = session.exec(select(Chat)).all()
 
-        return [chat.model_dump() for chat in chat_list]
+        return [chat for chat in chat_list]
 
-def get_chat(chat_id: int):
+
+def get_chat(chat_id: int) -> Chat | None:
     with Session(get_engine()) as session:
         statement = select(Chat).where(Chat.id == chat_id)
         result = session.exec(statement)
 
         chat = result.first()
 
-        return chat.model_dump() if chat is not None else None
+        return chat if chat is not None else None

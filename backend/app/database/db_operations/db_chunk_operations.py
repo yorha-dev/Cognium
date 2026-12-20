@@ -9,16 +9,24 @@ from database.db_conn import get_engine
 from database.db_schema import Chunk, Document
 
 
-def save_chunk(document_id: int, data):
+def save_chunk(
+    document_id: int,
+    page: int | None,
+    section: int | None,
+    model: str,
+    index: int,
+    text: str,
+    embedding: list[float]
+):
     chunk = Chunk(
         id=None,
         document_id=document_id,
-        page=data['page'],
-        section=data['section'],
-        model=data['model'],
-        index=data['index'],
-        text=data['text'],
-        embedding=data['embedding']
+        page=page,
+        section=section,
+        model=model,
+        index=index,
+        text=text,
+        embedding=embedding
     )
 
     with Session(get_engine()) as session:
@@ -43,6 +51,8 @@ def save_chunk(document_id: int, data):
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         return chunk.model_dump()
 
 def delete_chunks(document_id: int) -> None:
@@ -65,6 +75,8 @@ def delete_chunks(document_id: int) -> None:
                 source="delete_chunk",
                 traceback=traceback.format_exception(e)
             )
+
+            raise
 
 def get_chunk(document_id: int, index: int):
     with Session(get_engine()) as session:

@@ -114,7 +114,7 @@ class AgentMemory:
                         )
 
                         modded = db.update_memory(
-                            m['mem_id'],
+                            mem_id=m['mem_id'],
                             content=m['new_content'],
                             embedding=embedding,
                             used_model=used_model
@@ -150,8 +150,8 @@ class AgentMemory:
     def compare_memories(self, new_mem: str, memories: list, model_name: str, **cfg):
         mem_content = [
             {
-                "memo_id": mem['id'],
-                "content": mem['content']
+                "memo_id": mem.id,
+                "content": mem.content
             } for mem in memories
         ]
 
@@ -223,8 +223,8 @@ class AgentMemory:
             },
             "content": [
                 {
-                    "mem_id": mem['id'],
-                    "text": mem['content']
+                    "mem_id": mem.id,
+                    "text": mem.content
                 } for mem in memories
             ]
         })

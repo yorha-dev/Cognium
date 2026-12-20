@@ -7,10 +7,10 @@ from database.db_conn import get_engine
 from database.db_schema import Document, Summary
 
 
-def save_summary(document_id: int, **data):
+def save_summary(document_id: int, text: str) -> Summary:
     summary = Summary(
         document_id=document_id,
-        text=data['text']
+        text=text
     )
 
     with Session(get_engine()) as session:
@@ -31,28 +31,31 @@ def save_summary(document_id: int, **data):
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         session.refresh(summary)
 
-        return summary.model_dump()
+        return summary
 
-def get_summary(tag):
+
+def get_summary(tag) -> Summary | None:
     summary = None
     with Session(get_engine()) as session:
-        if tag.get('document_id', None):
+        if tag.get('document_id') is not None:
             summary = session.exec(select(Summary).where(
                 Summary.document_id == tag['document_id']
             )).one_or_none()
-        elif tag.get('document_hash', None):
+        elif tag.get('document_hash') is not None:
             result = session.exec(select(Document).where(
                 Document.hash == tag['document_hash']
             )).one_or_none()
 
             summary = result.summary if result else None
-        elif tag.get('document_name', None):
+        elif tag.get('document_name') is not None:
             result = session.exec(select(Document).where(
                 Document.name == tag['document_name']
             )).one_or_none()
 
             summary = result.summary if result else None
 
-        return summary.model_dump() if summary else None
+        return summary if summary else None

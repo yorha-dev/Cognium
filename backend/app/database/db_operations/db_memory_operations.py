@@ -9,13 +9,13 @@ from database.db_conn import get_engine
 from database.db_schema import Memory
 
 
-def create_memory(**data):
+def create_memory(used_model: str, content: str, embedding: list[float]) -> Memory | None:
     mem = Memory(
         created_at=None, # implement
         modified_at=None, # implement
-        used_model=data['used_model'],
-        content=data['content'],
-        embedding=data['embedding']
+        used_model=used_model,
+        content=content,
+        embedding=embedding
     )
 
     with Session(get_engine()) as session:
@@ -36,11 +36,14 @@ def create_memory(**data):
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         session.refresh(mem)
 
-        return mem.model_dump()
+        return mem if mem.id else None
 
-def update_memory(mem_id: int, **data):
+
+def update_memory(mem_id: int, content: str, embedding: list[float], used_model: str) -> Memory:
     with Session(get_engine()) as session:
         mem = session.exec(select(Memory).where(
             Memory.id == mem_id
@@ -49,9 +52,9 @@ def update_memory(mem_id: int, **data):
         if mem is None:
             return None
 
-        mem.content = data['content']
-        mem.embedding = data['embedding']
-        mem.used_model = data['used_model']
+        mem.content = content
+        mem.embedding = embedding
+        mem.used_model = used_model
 
         session.add(mem)
 
@@ -70,9 +73,12 @@ def update_memory(mem_id: int, **data):
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         session.refresh(mem)
 
-        return mem.model_dump()
+        return mem
+
 
 def delete_memory(mem_id: int) -> bool:
     with Session(get_engine()) as session:
@@ -100,9 +106,12 @@ def delete_memory(mem_id: int) -> bool:
                 traceback=traceback.format_exception(e)
             )
 
-        return bool(session.get(Memory, mem.id))
+            raise
 
-def search_memory(query, top_k: int) -> list:
+        return bool(session.get(Memory, mem.id) is None)
+
+
+def search_memory(query, top_k: int) -> list[Memory]:
     with Session(get_engine()) as session:
         if DbConfig.DB_PERSISTENT in CONSTRAINT:
             memories = session.exec(select(Memory).order_by(
@@ -111,7 +120,7 @@ def search_memory(query, top_k: int) -> list:
                 Memory.__table__.columns.embedding.cosine_distance(query)).limit(top_k)
             ).all()
 
-            return [memory.model_dump() for memory in memories]
+            return memories
 
         all_memories = session.exec(select(Memory)).all()
 
@@ -134,4 +143,4 @@ def search_memory(query, top_k: int) -> list:
 
         memories = scores[:top_k]
 
-        return [memory.model_dump() for _, memory in memories]
+        return [memory for _, memory in memories]

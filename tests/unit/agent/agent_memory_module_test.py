@@ -37,6 +37,19 @@ def response(content):
     return SimpleNamespace(content={"content": json.dumps(content)})
 
 
+def make_memory(mem_id: int, content: str, embedding: list[float]):
+    memory = MagicMock(
+        id=mem_id,
+        created_at=None,
+        modified_at=None,
+        used_model='model',
+        content=content,
+        embedding=embedding
+    )
+
+    return memory
+
+
 class TestAgentMemoryInitialization:
     def test_uses_configured_embedding_model(self, provider, embedder):
         with patch.object(memory_module, "AIRegistry") as registry, \
@@ -138,7 +151,7 @@ class TestDecideToMemorize:
             })
         ]
 
-        existing = [{"id": 1, "content": "The user uses Python."}]
+        existing = [make_memory(mem_id=1, content="The user uses Python.", embedding=[0.1])]
 
         with patch.object(
             memory_module.db, "search_memory", return_value=existing
@@ -166,10 +179,13 @@ class TestDecideToMemorize:
         ]
 
         with patch.object(
-            memory_module.db, "search_memory", return_value=[{
-                "id": 1,
-                "content": "The user is a developer."
-            }]
+            memory_module.db, "search_memory", return_value=[
+                make_memory(
+                    mem_id=1,
+                    content="The user is a developer.",
+                    embedding=[0.1]
+                )
+            ]
         ), patch.object(memory_module.db, "create_memory") as create:
             memory.decide_to_memorize(
                 [{"role": "user", "content": "I use Python and FastAPI."}],
@@ -197,10 +213,13 @@ class TestDecideToMemorize:
         ]
 
         with patch.object(
-            memory_module.db, "search_memory", return_value=[{
-                "id": 7,
-                "content": "The user knows Python."
-            }]
+            memory_module.db, "search_memory", return_value=[
+                make_memory(
+                    mem_id=7,
+                    content="The user knows Python.",
+                    embedding=[0.1]
+                )
+            ]
         ), patch.object(memory_module.db, "update_memory") as update:
             memory.decide_to_memorize(
                 [{"role": "user", "content": "I develop in Python."}],
@@ -208,7 +227,7 @@ class TestDecideToMemorize:
             )
 
         update.assert_called_once_with(
-            7,
+            mem_id=7,
             content="The user develops primarily in Python.",
             embedding=[0.1, 0.2, 0.3],
             used_model="test-embedding"
@@ -218,10 +237,13 @@ class TestDecideToMemorize:
         provider.generate.return_value = response({"memo": "Some memory."})
 
         with patch.object(
-            memory_module.db, "search_memory", return_value=[{
-                "id": 1,
-                "content": "Existing memory."
-            }]
+            memory_module.db, "search_memory", return_value=[
+                make_memory(
+                    mem_id=1,
+                    content="Existing memory.",
+                    embedding=[0.1]
+                )
+            ]
         ):
             provider.generate.side_effect = [
                 response({"memo": "Some memory."}),
@@ -253,7 +275,7 @@ class TestCompareMemories:
 
         result = memory.compare_memories(
             "New memory",
-            [{"id": 1, "content": "Existing memory"}],
+            [make_memory(mem_id=1, content="Existing memory", embedding=[0.1])],
             model_name="test-model",
             temperature=0.3
         )
@@ -271,8 +293,8 @@ class TestCompareMemories:
 class TestMemoryRetrieval:
     def test_returns_serialized_memories(self, memory, embedder):
         memories = [
-            {"id": 1, "content": "Uses Python."},
-            {"id": 2, "content": "Works with FastAPI."}
+            make_memory(mem_id=1, content="Uses Python.", embedding=[0.1, 0.2]),
+            make_memory(mem_id=2, content="Works with FastAPI.", embedding=[0.1, 0.2])
         ]
 
         with patch.object(

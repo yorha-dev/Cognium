@@ -34,6 +34,7 @@ class Tool(ABC):
     def exec(self, **kwargs):
         ...
 
+
 class ToolRegistry:
     _instance = None
     _tools = {}
@@ -58,6 +59,7 @@ class ToolRegistry:
             return self._tools[tool_name]
 
         return f'Error: "{tool_name}" is not a valid tool.'
+
 
 class RagTool(Tool):
     _instance = None
@@ -132,14 +134,14 @@ class RagTool(Tool):
                 'content': "File not found."
             })
 
-        candidates = db.get_chunks(att['id'])
+        candidates = db.get_chunks(att.id)
 
         # [IMPORTANT]
         # Add embedding_model verification and make abstraction
         # to handle chunks in database with chunk count and total
         # to make document chunking transactional and recoverable
         if not candidates:
-            file = Extractor.get(att['uri'])
+            file = Extractor.get(att.uri)
             section = file.get_section()
 
             for chunk in chunker(section):
@@ -150,22 +152,20 @@ class RagTool(Tool):
 
                 # Save chunks and embedding in database
                 db.save_chunk(
-                    att['id'],
-                    {
-                        'page': chunk.page,
-                        'section': chunk.section,
-                        'model': emb_model_name,
-                        'index': chunk.index,
-                        'text': chunk.text,
-                        'embedding': chunk.embedding
-                    }
+                    document_id=att.id,
+                    page=chunk.page,
+                    section=chunk.section,
+                    model=emb_model_name,
+                    index=chunk.index,
+                    text=chunk.text,
+                    embedding=chunk.embedding
                 )
 
         # Generate the query embedings for search
         query_emb = embedder.generate(emb_model_name, text=kwargs['query'])
 
         # Search chunks that matches with query
-        candidates = db.chunk_similarity_search(att['id'], query_emb, kwargs.get('top_k', 5))
+        candidates = db.chunk_similarity_search(att.id, query_emb, kwargs.get('top_k', 5))
 
         # Retrieve resultant chunks
         return json.dumps({
@@ -180,6 +180,7 @@ class RagTool(Tool):
                 'text': candidate['text']
             } for candidate in candidates]
         })
+
 
 class SummarizeTool(Tool):
     _instance = None
@@ -238,16 +239,16 @@ class SummarizeTool(Tool):
             })
 
         summary = db.get_summary({
-            'document_id': doc['id']
+            'document_id': doc.id
         })
 
         if summary:
             return json.dumps({
                 'metadata': {
-                    'file_name': doc['name'],
+                    'file_name': doc.name,
                     'latency': time.perf_counter() - t_init
                 },
-                'content': summary['text']
+                'content': summary.text
             })
 
         command = {
@@ -259,7 +260,7 @@ class SummarizeTool(Tool):
             )
         }
 
-        file = Extractor.get(doc['uri'])
+        file = Extractor.get(doc.uri)
         section = file.get_section()
         model = AIRegistry().get('llamacpp')
 
@@ -305,15 +306,16 @@ class SummarizeTool(Tool):
         refined_summary += '\n'
 
         # Save in database and retrieve the result
-        db.save_summary(doc['id'], text=refined_summary)
+        db.save_summary(doc.id, refined_summary)
 
         return json.dumps({
             'metadata': {
-                'file_name': doc['name'],
+                'file_name': doc.name,
                 'latency': time.perf_counter() - t_init
             },
             'content': refined_summary
         })
+
 
 class WebSearchTool(Tool):
     _instance = None
@@ -575,14 +577,11 @@ class ImageGenTool(Tool):
                 'content': "Failed to save image"
             })
 
-        db.create_document({
-            'id': None,
-            'hash': None,
-            'name': image_name,
-            'size': os.path.getsize(image_path),
-            'uri': image_path,
-            'timestamp': None
-        })
+        db.create_document(
+            name=image_name,
+            size=os.path.getsize(image_path),
+            uri=image_path
+        )
 
         return json.dumps({
             'metadata': {

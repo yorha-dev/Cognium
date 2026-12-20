@@ -7,14 +7,14 @@ from database.db_conn import get_engine
 from database.db_schema import Attachment, Document
 
 
-def create_document(data):
+def create_document(name: str, size: int, uri: str) -> Document | None:
     doc = Document(
-        id=data['id'],
-        hash=data['hash'],
-        name=data['name'],
-        size=data['size'],
-        uri=data['uri'],
-        timestamp=data['timestamp']
+        id=None,
+        hash=None,
+        name=name,
+        size=size,
+        uri=uri,
+        timestamp=None
     )
 
     with Session(get_engine()) as session:
@@ -30,20 +30,19 @@ def create_document(data):
                 severity=ErrorSeverity.ERROR,
                 code="DATABASE_COMMIT_ERROR",
                 detail=str(e),
-                description=f"Failed to save document {data['name']}",
+                description=f"Failed to save document {name}",
                 source="create_document",
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         session.refresh(doc)
 
-        result = session.exec(select(Document).where(
-            Document.id == doc.id
-        )).one_or_none()
+        return doc if doc.id else None
 
-        return result.model_dump() if result else None
 
-def update_document(file_name: str, new_data: str):
+def update_document(file_name: str, new_data: str) -> Document | None:
     with Session(get_engine()) as session:
         result = session.exec(select(Document).where(
             Document.name == file_name
@@ -71,9 +70,12 @@ def update_document(file_name: str, new_data: str):
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         session.refresh(result)
 
-        return result.model_dump()
+        return result
+
 
 def delete_document(data) -> bool:
     doc = None
@@ -111,34 +113,40 @@ def delete_document(data) -> bool:
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         return bool(session.get(Document, doc.id))
 
-def get_documents() -> list:
+
+def get_documents() -> list[Document]:
     with Session(get_engine()) as session:
         documents = session.exec(select(Document)).all()
 
-        return [doc.model_dump() for doc in documents]
+        return documents
 
-def get_document_by_name(name: str):
+
+def get_document_by_name(name: str) -> Document | None:
     with Session(get_engine()) as session:
         result = session.exec(select(Document).where(
             Document.name == name
         )).one_or_none()
 
-        return result.model_dump() if result else None
+        return result if result else None
 
-def get_document_by_hash(doc_hash: str):
+
+def get_document_by_hash(doc_hash: str) -> Document | None:
     with Session(get_engine()) as session:
         result = session.exec(select(Document).where(
             Document.hash == doc_hash
         )).one_or_none()
 
-        return result.model_dump() if result else None
+        return result if result else None
 
-def get_documents_by_msg_id(msg_id: int) -> list:
+
+def get_documents_by_msg_id(msg_id: int) -> list[Document]:
     with Session(get_engine()) as session:
         atts = session.exec(select(Attachment).where(
             Attachment.message_id == msg_id
         )).all()
 
-        return [att.document.model_dump() for att in atts]
+        return [att.document for att in atts]

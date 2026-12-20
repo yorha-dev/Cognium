@@ -146,7 +146,7 @@ class LlamacppProvider(AIProvider):
                         if att and msg['role'] == 'user':
                             message['content'].append({
                                 'type': 'image_url',
-                                'image_url': {'url': self._convert_img_2_base64(att['uri'])}
+                                'image_url': {'url': self._convert_img_2_base64(att.uri)}
                             })
                     else:
                         att_str += f'<attachment>{att_name}</attachment>\n'

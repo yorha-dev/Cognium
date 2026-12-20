@@ -1,34 +1,37 @@
 import traceback
 
-from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
+from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from database.db_conn import get_engine
 from database.db_schema import Attachment, Chat, Message
 
 from .db_document_operations import get_document_by_name
 
 
-def add_message(chat_id: int, data):
+def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) -> Message | None:
     msg = Message(
-        id=data['id'],
-        role=data['role'],
-        content=data['content'],
-        timestamp=data['timestamp'],
+        id=None,
+        role=role,
+        content=content,
+        timestamp=None,
         chat_id=chat_id
     )
 
     msg.attachments = []
 
-    if data['attachments']:
-        for att in data['attachments']:
+    if attachments:
+        for att in attachments:
             doc = get_document_by_name(att['name'])
+
+            if doc is None:
+                continue
 
             msg.attachments.append(
                 Attachment(
-                    message_id=data['id'],
-                    document_id=doc['id']
+                    message_id=None,
+                    document_id=doc.id
                 )
             )
 
@@ -54,35 +57,39 @@ def add_message(chat_id: int, data):
                 traceback=traceback.format_exception(e)
             )
 
-        session.refresh(msg) # OPITIONAL
+            raise
 
-        result = session.exec(select(Message).where(
-            Message.chat_id == chat_id, Message.id == msg.id
-        )).one_or_none()
+        session.refresh(msg)
 
-        return result.model_dump() if result else None
+        return msg if msg.id else None
 
-def update_message(chat_id: int, data):
+
+def update_message(chat_id: int, msg_id: int, role: str, content: str, attachments: list[dict]) -> Message | None:
     with Session(get_engine()) as session:
         msg = session.exec(select(Message).where(
-            Message.chat_id == chat_id, Message.id == data['id']
+            Message.chat_id == chat_id, Message.id == msg_id
         )).one_or_none()
 
         if msg is None:
             return None
 
-        msg.role = data['role']
-        msg.content = data['content']
-        msg.timestamp = data['timestamp']
+        msg.role = role
+        msg.content = content
 
-        if isinstance(data.get('attachments'), list):
-            for att in data['attachments']:
+        # Modify timestamp
+        # msg.timestamp = timestamp
+
+        if attachments:
+            for att in attachments:
                 doc = get_document_by_name(att['name'])
+
+                if doc is None:
+                    continue
 
                 msg.attachments.append(
                     Attachment(
                         message_id=msg.id,
-                        document_id=doc['id']
+                        document_id=doc.id
                     )
                 )
 
@@ -103,11 +110,14 @@ def update_message(chat_id: int, data):
                 traceback=traceback.format_exception(e)
             )
 
+            raise
+
         session.refresh(msg)
 
-        return msg.model_dump()
+        return msg
 
-def get_messages(chat_id: int) -> list:
+
+def get_messages(chat_id: int) -> list[dict]:
     with Session(get_engine()) as session:
         msg_obj_list = session.exec(
             select(Message).where(
@@ -133,6 +143,7 @@ def get_messages(chat_id: int) -> list:
             ]
         } for msg in msg_obj_list]
 
+
 def get_message(chat_id: int, msg_id: int):
     with Session(get_engine()) as session:
         msg = session.exec(
@@ -142,4 +153,4 @@ def get_message(chat_id: int, msg_id: int):
             )
         ).one_or_none()
 
-        return msg.model_dump() if msg is not None else None
+        return msg if msg else None

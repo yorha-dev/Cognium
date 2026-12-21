@@ -73,6 +73,7 @@ class MCPClientProvider:
             'content': response.structured_content.get('result')
         })
 
+
 class MCPClientRegistry:
     _instance = None
     _providers = []

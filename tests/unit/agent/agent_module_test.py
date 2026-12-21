@@ -20,31 +20,26 @@ from backend.app.agent.agent_module import (
 
 @pytest.fixture
 def provider():
-    """Fixture to simulate a provider"""
     return MagicMock()
 
 
 @pytest.fixture
 def memory():
-    """Fixture to simulate memory"""
     return MagicMock()
 
 
 @pytest.fixture
 def tool_registry():
-    """Fixture to simulate ToolRegistry"""
     return MagicMock()
 
 
 @pytest.fixture
 def mcp_registry():
-    """Fixture to simulate MCPRegistry"""
     return MagicMock()
 
 
 @pytest.fixture
 def executor(provider, memory, tool_registry, mcp_registry):
-    """Fixture to initalize an instace of AgentExecutor"""
     with (
         patch.object(agent_module, "AIRegistry") as ai_registry,
         patch.object(agent_module, "ToolRegistry") as tools,
@@ -63,7 +58,6 @@ def executor(provider, memory, tool_registry, mcp_registry):
 
 @pytest.fixture
 def inference_response():
-    """Fixture to simulate inference response from the decisor"""
     return SimpleNamespace(
         content={
             "content": json.dumps({
@@ -76,7 +70,6 @@ def inference_response():
 
 @pytest.fixture
 def final_chunks():
-    """Fixture to simulate streamed response chunks"""
     return [
         SimpleNamespace(
             content="Final ",
@@ -98,14 +91,12 @@ def final_chunks():
 
 class TestAgentResponse:
     def test_create_response(self):
-        """Creates a response"""
         response = AgentResponse(content="Hello")
 
         assert response.content == "Hello"
-        assert response.attachments == []
+        assert not response.attachments
 
     def test_create_response_with_attachments(self):
-        """Creates a response with attachments"""
         attachments = [{"name": "image.png"}]
 
         response = AgentResponse(
@@ -117,13 +108,12 @@ class TestAgentResponse:
         assert response.attachments == attachments
 
     def test_default_attachments_are_independent(self):
-        """Test if default attachments are independent"""
         first = AgentResponse(content="First")
         second = AgentResponse(content="Second")
 
         first.attachments.append({"name": "test.png"})
 
-        assert second.attachments == []
+        assert not second.attachments
 
 
 # AgentState
@@ -131,7 +121,6 @@ class TestAgentResponse:
 
 class TestAgentState:
     def test_default_state(self):
-        """Test default state"""
         state = AgentState()
 
         assert state.messages == []
@@ -153,13 +142,12 @@ class TestAgentState:
         assert state.iteration == 3
 
     def test_default_messages_are_independent(self):
-        """Test if messages are independent"""
         first = AgentState()
         second = AgentState()
 
         first.messages.append({"role": "user", "content": "Hello"})
 
-        assert second.messages == []
+        assert not second.messages
 
 
 # DecissorResponse

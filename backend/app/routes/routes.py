@@ -29,6 +29,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, Response
 from providers import LlamacppProvider, MCPClientRegistry, STTRegistry, TTSRegistry, markdown_to_tts
+from security import validate_websocket_origin
 from websocket_manager import websocket_manager
 
 from .api_schema import ConfigRequest, MCPConfigRequest, MsgModelRequest, TTSRequest
@@ -41,6 +42,10 @@ async def health():
 
 @router.websocket('/ws')
 async def websocket(ws: WebSocket):
+    if not validate_websocket_origin(ws):
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     await websocket_manager.connect(ws)
 
     queue = asyncio.Queue()

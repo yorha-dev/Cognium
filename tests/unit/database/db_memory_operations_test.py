@@ -1,6 +1,5 @@
 from unittest.mock import MagicMock, patch
 
-import numpy as np
 import pytest
 
 import backend.app.database.db_operations.db_memory_operations as operations
@@ -14,8 +13,10 @@ def session():
 
 @pytest.fixture
 def db_session(session):
-    with patch.object(operations, "get_engine", return_value=MagicMock()), \
-         patch.object(operations, "Session") as session_cls:
+    with (
+        patch.object(operations, "get_engine", return_value=MagicMock()),
+        patch.object(operations, "Session") as session_cls,
+    ):
         session_cls.return_value.__enter__.return_value = session
         session_cls.return_value.__exit__.return_value = False
         yield session
@@ -26,9 +27,9 @@ def make_memory(mem_id: int, content: str, embedding: list[float]):
         id=mem_id,
         created_at=None,
         modified_at=None,
-        used_model='model',
+        used_model="model",
         content=content,
-        embedding=embedding
+        embedding=embedding,
     )
 
     return memory
@@ -40,9 +41,7 @@ class TestCreateMemory:
 
         with patch.object(operations, "Memory", return_value=memory):
             result = operations.create_memory(
-                content="Memory",
-                embedding=[0.1, 0.2],
-                used_model="embedding-model"
+                content="Memory", embedding=[0.1, 0.2], used_model="embedding-model"
             )
 
         db_session.add.assert_called_once_with(memory)
@@ -53,14 +52,12 @@ class TestCreateMemory:
     def test_rolls_back_and_registers_commit_error(self, db_session):
         db_session.commit.side_effect = RuntimeError("Commit failed")
 
-        with patch.object(operations, "Memory"), \
-             patch.object(operations, "ErrorHandler") as handler:
-            with pytest.raises(Exception):
-                operations.create_memory(
-                    content="Memory",
-                    embedding=[0.1],
-                    used_model="model"
-                )
+        with (
+            patch.object(operations, "Memory"),
+            patch.object(operations, "ErrorHandler") as handler,
+            pytest.raises(RuntimeError),
+        ):
+            operations.create_memory(content="Memory", embedding=[0.1], used_model="model")
 
         db_session.rollback.assert_called_once()
         handler.return_value.register.assert_called_once()
@@ -71,10 +68,7 @@ class TestUpdateMemory:
         db_session.exec.return_value.one_or_none.return_value = None
 
         result = operations.update_memory(
-            99,
-            content="Updated",
-            embedding=[0.2],
-            used_model="model"
+            99, content="Updated", embedding=[0.2], used_model="model"
         )
 
         assert result is None
@@ -85,10 +79,7 @@ class TestUpdateMemory:
         db_session.exec.return_value.one_or_none.return_value = memory
 
         result = operations.update_memory(
-            1,
-            content="Updated",
-            embedding=[0.2, 0.3],
-            used_model="new-model"
+            1, content="Updated", embedding=[0.2, 0.3], used_model="new-model"
         )
 
         assert memory.content == "Updated"
@@ -122,7 +113,7 @@ class TestSearchMemory:
         memories = [
             make_memory(1, "Orthogonal", [0.0, 1.0]),
             make_memory(2, "Similar", [0.9, 0.1]),
-            make_memory(3, "Exact", [1.0, 0.0])
+            make_memory(3, "Exact", [1.0, 0.0]),
         ]
         db_session.exec.return_value.all.return_value = memories
 
@@ -140,10 +131,7 @@ class TestSearchMemory:
         assert result == []
 
     def test_limits_results_to_top_k(self, db_session):
-        memories = [
-            make_memory(index, str(index), [1.0, float(index)])
-            for index in range(5)
-        ]
+        memories = [make_memory(index, str(index), [1.0, float(index)]) for index in range(5)]
         db_session.exec.return_value.all.return_value = memories
 
         with patch.object(operations, "CONSTRAINT", ()):
@@ -155,8 +143,10 @@ class TestSearchMemory:
         memories = [make_memory(1, "Memory", [1.0, 0.0])]
         db_session.exec.return_value.all.return_value = memories
 
-        with patch.object(operations, "CONSTRAINT", ("true",)), \
-             patch.object(operations.DbConfig, "DB_PERSISTENT", "true"):
+        with (
+            patch.object(operations, "CONSTRAINT", ("true",)),
+            patch.object(operations.DbConfig, "DB_PERSISTENT", "true"),
+        ):
             result = operations.search_memory([1.0, 0.0], top_k=5)
 
         assert result == [memories[0]]

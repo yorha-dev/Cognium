@@ -1,11 +1,11 @@
-from datetime import datetime, UTC
+import asyncio
+from datetime import UTC, datetime
 from threading import Thread
 from unittest.mock import AsyncMock, patch
 
-import asyncio
 import pytest
 
-from backend.app.error_handler import ErrorHandler, ErrorCategory, ErrorSeverity, Error
+from backend.app.error_handler import Error, ErrorCategory, ErrorHandler, ErrorSeverity
 
 
 class ExpectedError:
@@ -37,6 +37,7 @@ def error_handler():
     instance._queue = None
     instance._task = None
     instance._sender = None
+
 
 # INITIALIZATION AND STOP
 
@@ -115,6 +116,7 @@ async def test_double_initialization(error_handler):
 
     await error_handler.stop()
 
+
 # ERROR REGISTRER
 
 
@@ -127,7 +129,7 @@ def test_register_before_start(error_handler, caplog):
         detail="Test event",
         description="Test event.",
         source="test",
-        traceback="Traceback: ..."
+        traceback="Traceback: ...",
     )
 
     assert "ErrorHandler has not started" in caplog.text
@@ -146,7 +148,7 @@ async def test_creates_error_event(error_handler):
             detail=ExpectedError.DETAIL,
             description=ExpectedError.DESCRIPTION,
             source=ExpectedError.SOURCE,
-            traceback=ExpectedError.TRACEBACK
+            traceback=ExpectedError.TRACEBACK,
         )
 
         await asyncio.sleep(0)
@@ -184,8 +186,8 @@ async def test_register_from_other_thread(error_handler):
             "detail": ExpectedError.DETAIL,
             "description": ExpectedError.DESCRIPTION,
             "source": ExpectedError.SOURCE,
-            "traceback": ExpectedError.TRACEBACK
-        }
+            "traceback": ExpectedError.TRACEBACK,
+        },
     )
 
     thread.start()
@@ -194,6 +196,7 @@ async def test_register_from_other_thread(error_handler):
     sender.assert_awaited_once()
 
     await error_handler.stop()
+
 
 # QUEUE MANAGE TESTS
 
@@ -218,7 +221,7 @@ async def test_enqueue(error_handler):
         description=ExpectedError.DESCRIPTION,
         source=ExpectedError.SOURCE,
         traceback=ExpectedError.TRACEBACK,
-        timestamp=datetime.now(UTC).isoformat()
+        timestamp=datetime.now(UTC).isoformat(),
     )
 
     error_handler._enqueue(error=error)
@@ -251,7 +254,7 @@ async def test_enqueue_full_queue(error_handler, caplog):
             description=ExpectedError.DESCRIPTION,
             source=ExpectedError.SOURCE,
             traceback=ExpectedError.TRACEBACK,
-            timestamp=datetime.now(UTC).isoformat()
+            timestamp=datetime.now(UTC).isoformat(),
         )
 
         error_handler._enqueue(error=error)
@@ -282,14 +285,12 @@ async def test_enqueue_process_in_order(error_handler):
             description=ExpectedError.DESCRIPTION,
             source=ExpectedError.SOURCE,
             traceback=ExpectedError.TRACEBACK,
-            timestamp=datetime.now(UTC).isoformat()
+            timestamp=datetime.now(UTC).isoformat(),
         )
 
         error_handler._enqueue(error=error)
 
-    events = [
-        error_handler._queue.get_nowait() for _ in range(5)
-    ]
+    events = [error_handler._queue.get_nowait() for _ in range(5)]
 
     assert [event.code for event in events] == [str(i) for i in range(5)]
 
@@ -313,7 +314,7 @@ async def test_dispatch_calls_sender(error_handler):
         detail=ExpectedError.DETAIL,
         description=ExpectedError.DESCRIPTION,
         source=ExpectedError.SOURCE,
-        traceback=ExpectedError.TRACEBACK
+        traceback=ExpectedError.TRACEBACK,
     )
 
     for _ in range(10):
@@ -330,12 +331,7 @@ async def test_dispatch_calls_sender(error_handler):
 @pytest.mark.asyncio
 async def test_dispatch_continues_after_sender_failure(error_handler):
     """Test if dispatch() continues operational if sender fails"""
-    sender = AsyncMock(
-        side_effect=[
-            RuntimeError("Connection failed"),
-            None
-        ]
-    )
+    sender = AsyncMock(side_effect=[RuntimeError("Connection failed"), None])
 
     await error_handler.start(sender)
 
@@ -346,7 +342,7 @@ async def test_dispatch_continues_after_sender_failure(error_handler):
         "First error",
         "First description",
         "API",
-        ""
+        "",
     )
 
     error_handler.register(
@@ -356,7 +352,7 @@ async def test_dispatch_continues_after_sender_failure(error_handler):
         "Second error",
         "Second description",
         "FileExtractor",
-        ""
+        "",
     )
 
     for _ in range(20):
@@ -385,7 +381,7 @@ async def test_dispatch_payload_structure(error_handler):
         detail="Connection failed",
         description="Network unavailable",
         source="API",
-        traceback="Traceback: ..."
+        traceback="Traceback: ...",
     )
 
     for _ in range(20):

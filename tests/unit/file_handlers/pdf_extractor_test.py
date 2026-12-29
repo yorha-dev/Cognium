@@ -36,12 +36,14 @@ def test_init_success(mock_pdf_factory):
 
 def test_init_fail():
     """Test PdfExtractor initialization on fail case"""
-    with patch(
-        "backend.app.file_handlers.file_extractor.pymupdf.open",
-        side_effect=Exception("Failed to open file")
+    with (
+        patch(
+            "backend.app.file_handlers.file_extractor.pymupdf.open",
+            side_effect=Exception("Failed to open file"),
+        ),
+        pytest.raises(Exception, match="Failed to open file"),
     ):
-        with pytest.raises(Exception, match="Failed to open file"):
-            PdfExtractor("invalid_file.pdf")
+        PdfExtractor("invalid_file.pdf")
 
 
 def test_get_pages_empty_page(mock_pdf_factory):
@@ -89,10 +91,7 @@ def test_get_pages(mock_pdf_factory):
 
     mock_open.return_value = create_pdf([page1, page2])
 
-    expected_result = [
-        {"page": 1, "text": "Hello, world!"},
-        {"page": 2, "text": "Second page."}
-    ]
+    expected_result = [{"page": 1, "text": "Hello, world!"}, {"page": 2, "text": "Second page."}]
 
     extractor = PdfExtractor("mock_file.pdf")
     pages = extractor.get_pages()

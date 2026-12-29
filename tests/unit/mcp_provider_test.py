@@ -1,6 +1,6 @@
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -19,11 +19,7 @@ def reset_registry():
 
 @pytest.fixture
 def provider():
-    return MCPClientProvider(
-        name="filesystem",
-        command="python",
-        server_script="server.py"
-    )
+    return MCPClientProvider(name="filesystem", command="python", server_script="server.py")
 
 
 def make_tools(*tools):
@@ -34,12 +30,7 @@ def make_tool(name="read_file", description="Read a file", schema=None):
     return SimpleNamespace(
         name=name,
         description=description,
-        input_schema=schema or {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"}
-            }
-        }
+        input_schema=schema or {"type": "object", "properties": {"path": {"type": "string"}}},
     )
 
 
@@ -53,15 +44,9 @@ class TestMCPClientProvider:
         assert provider.tools is None
 
     def test_returns_prefixed_tool_names(self, provider):
-        provider._tools = make_tools(
-            make_tool("read_file"),
-            make_tool("write_file")
-        )
+        provider._tools = make_tools(make_tool("read_file"), make_tool("write_file"))
 
-        assert provider.tools == [
-            "filesystem_read_file",
-            "filesystem_write_file"
-        ]
+        assert provider.tools == ["filesystem_read_file", "filesystem_write_file"]
 
     def test_returns_empty_schema_before_initialization(self, provider):
         assert provider.get_use_schema == []
@@ -69,19 +54,16 @@ class TestMCPClientProvider:
     def test_builds_function_schemas(self, provider):
         provider._tools = make_tools(make_tool())
 
-        assert provider.get_use_schema == [{
-            "type": "function",
-            "function": {
-                "name": "filesystem_read_file",
-                "description": "Read a file",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string"}
-                    }
-                }
+        assert provider.get_use_schema == [
+            {
+                "type": "function",
+                "function": {
+                    "name": "filesystem_read_file",
+                    "description": "Read a file",
+                    "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+                },
             }
-        }]
+        ]
 
     @pytest.mark.asyncio
     async def test_initialize_discovers_tools(self, provider):
@@ -92,8 +74,10 @@ class TestMCPClientProvider:
         client.__aexit__ = AsyncMock(return_value=False)
         client.list_tools = AsyncMock(return_value=tools)
 
-        with patch.object(module, "Client", return_value=client), \
-             patch.object(module, "stdio_client"):
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "stdio_client"),
+        ):
             await provider.initialize()
 
         assert provider.tools == ["filesystem_read_file"]
@@ -105,10 +89,12 @@ class TestMCPClientProvider:
         client.__aenter__ = AsyncMock(side_effect=RuntimeError("MCP failed"))
         client.__aexit__ = AsyncMock(return_value=False)
 
-        with patch.object(module, "Client", return_value=client), \
-             patch.object(module, "stdio_client"):
-            with pytest.raises(RuntimeError, match="MCP failed"):
-                await provider.initialize()
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "stdio_client"),
+            pytest.raises(RuntimeError, match="MCP failed"),
+        ):
+            await provider.initialize()
 
     @pytest.mark.asyncio
     async def test_call_tool_removes_server_prefix(self, provider):
@@ -120,20 +106,16 @@ class TestMCPClientProvider:
         client.__aexit__ = AsyncMock(return_value=False)
         client.call_tool = AsyncMock(return_value=response)
 
-        with patch.object(module, "Client", return_value=client), \
-             patch.object(module, "time") as time_module, \
-             patch.object(module, "stdio_client"):
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "time") as time_module,
+            patch.object(module, "stdio_client"),
+        ):
             time_module.perf_counter.side_effect = [1.0, 1.5]
 
-            result = await provider.call_tool(
-                "filesystem_read_file",
-                {"path": "/tmp/file.txt"}
-            )
+            result = await provider.call_tool("filesystem_read_file", {"path": "/tmp/file.txt"})
 
-        client.call_tool.assert_awaited_once_with(
-            "read_file",
-            {"path": "/tmp/file.txt"}
-        )
+        client.call_tool.assert_awaited_once_with("read_file", {"path": "/tmp/file.txt"})
 
         parsed = json.loads(result)
         assert parsed["content"] == "file content"
@@ -149,8 +131,10 @@ class TestMCPClientProvider:
         client.__aexit__ = AsyncMock(return_value=False)
         client.call_tool = AsyncMock(return_value=response)
 
-        with patch.object(module, "Client", return_value=client), \
-             patch.object(module, "stdio_client"):
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "stdio_client"),
+        ):
             await provider.call_tool("read_file", {})
 
         client.call_tool.assert_awaited_once_with("read_file", {})
@@ -186,28 +170,23 @@ class TestMCPClientRegistry:
         config_dir = tmp_path / "Config"
         config_dir.mkdir()
         config_path = config_dir / "mcp_config.json"
-        config_path.write_text(json.dumps({
-            "mcpServers": [{
-                "filesystem": {
-                    "command": "python",
-                    "script": "server.py"
-                }
-            }]
-        }))
+        config_path.write_text(
+            json.dumps(
+                {"mcpServers": [{"filesystem": {"command": "python", "script": "server.py"}}]}
+            )
+        )
 
         provider = MagicMock()
         provider.initialize = AsyncMock()
 
-        with patch.object(module, "PATH", (str(tmp_path), None)), \
-             patch.object(
-                 module, "MCPClientProvider", return_value=provider
-             ) as provider_cls:
+        with (
+            patch.object(module, "PATH", (str(tmp_path), None)),
+            patch.object(module, "MCPClientProvider", return_value=provider) as provider_cls,
+        ):
             await registry.warmup()
 
         provider_cls.assert_called_once_with(
-            name="filesystem",
-            command="python",
-            server_script="server.py"
+            name="filesystem", command="python", server_script="server.py"
         )
         provider.initialize.assert_awaited_once()
         assert registry.providers == [provider]
@@ -217,18 +196,24 @@ class TestMCPClientRegistry:
         registry = MCPClientRegistry()
         config_dir = tmp_path / "Config"
         config_dir.mkdir()
-        (config_dir / "mcp_config.json").write_text(json.dumps({
-            "mcpServers": [
-                "invalid",
-                {"multiple": {}, "keys": {}},
-                {"missing-command": {"script": "server.py"}},
-                {"missing-script": {"command": "python"}},
-                {"invalid-settings": "not-a-dict"}
-            ]
-        }))
+        (config_dir / "mcp_config.json").write_text(
+            json.dumps(
+                {
+                    "mcpServers": [
+                        "invalid",
+                        {"multiple": {}, "keys": {}},
+                        {"missing-command": {"script": "server.py"}},
+                        {"missing-script": {"command": "python"}},
+                        {"invalid-settings": "not-a-dict"},
+                    ]
+                }
+            )
+        )
 
-        with patch.object(module, "PATH", (str(tmp_path), None)), \
-             patch.object(module, "MCPClientProvider") as provider_cls:
+        with (
+            patch.object(module, "PATH", (str(tmp_path), None)),
+            patch.object(module, "MCPClientProvider") as provider_cls,
+        ):
             await registry.warmup()
 
         provider_cls.assert_not_called()
@@ -241,21 +226,23 @@ class TestMCPClientRegistry:
         config_dir.mkdir()
         (config_dir / "mcp_config.json").write_text("{invalid")
 
-        with patch.object(module, "PATH", (str(tmp_path), None)):
-            with pytest.raises(json.JSONDecodeError):
-                await registry.warmup()
+        with (
+            patch.object(module, "PATH", (str(tmp_path), None)),
+            pytest.raises(json.JSONDecodeError),
+        ):
+            await registry.warmup()
 
     @pytest.mark.asyncio
     async def test_ignores_non_list_server_collection(self, tmp_path):
         registry = MCPClientRegistry()
         config_dir = tmp_path / "Config"
         config_dir.mkdir()
-        (config_dir / "mcp_config.json").write_text(json.dumps({
-            "mcpServers": {}
-        }))
+        (config_dir / "mcp_config.json").write_text(json.dumps({"mcpServers": {}}))
 
-        with patch.object(module, "PATH", (str(tmp_path), None)), \
-             patch.object(module, "ErrorHandler") as handler:
+        with (
+            patch.object(module, "PATH", (str(tmp_path), None)),
+            patch.object(module, "ErrorHandler") as handler,
+        ):
             await registry.warmup()
 
         handler.return_value.register.assert_called_once()
@@ -269,11 +256,50 @@ class TestMCPClientRegistry:
 
         config_dir = tmp_path / "Config"
         config_dir.mkdir()
-        (config_dir / "mcp_config.json").write_text(
-            json.dumps({"mcpServers": []})
-        )
+        (config_dir / "mcp_config.json").write_text(json.dumps({"mcpServers": []}))
 
         with patch.object(module, "PATH", (str(tmp_path), None)):
             await registry.warmup()
 
         assert not registry.providers
+
+
+class TestMCPClientProviderContentFallback:
+    @pytest.mark.asyncio
+    async def test_call_tool_uses_text_content_when_structured_content_is_missing(self, provider):
+        response = SimpleNamespace(
+            structured_content=None,
+            content=[SimpleNamespace(text="first"), SimpleNamespace(text="second")],
+        )
+
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.call_tool = AsyncMock(return_value=response)
+
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "stdio_client"),
+        ):
+            result = await provider.call_tool("filesystem_read_file", {"path": "/tmp/file.txt"})
+
+        parsed = json.loads(result)
+
+        assert parsed["content"] == "first\nsecond"
+
+    @pytest.mark.asyncio
+    async def test_call_tool_uses_stdio_client(self, provider):
+        response = SimpleNamespace(structured_content={"result": "ok"}, content=None)
+
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.call_tool = AsyncMock(return_value=response)
+
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "stdio_client") as stdio_client,
+        ):
+            await provider.call_tool("filesystem_read_file", {})
+
+        stdio_client.assert_called_once_with(provider._server_params)

@@ -21,7 +21,7 @@ def test_init_success(temp_file):
     file_name = "mock_file.txt"
 
     extractor, file_path = temp_file(file_name, "")
-    section = list(extractor.get_section())
+    list(extractor.get_section())
 
     assert extractor._path == file_path
     assert not extractor._file.closed
@@ -98,10 +98,7 @@ def test_get_section_buffer_boundaries(
     expected_sections,
 ):
     """Test get_section() buffer boundaries"""
-    extractor, _ = temp_file(
-        "boundary_test.txt",
-        "a" * content_size
-    )
+    extractor, _ = temp_file("boundary_test.txt", "a" * content_size)
 
     sections = list(extractor.get_section())
 

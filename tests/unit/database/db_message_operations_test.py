@@ -14,26 +14,17 @@ def session():
 
 @pytest.fixture
 def db_session(session):
-    with patch.object(operations, "get_engine", return_value=MagicMock()), \
-         patch.object(operations, "Session") as session_cls:
+    with (
+        patch.object(operations, "get_engine", return_value=MagicMock()),
+        patch.object(operations, "Session") as session_cls,
+    ):
         session_cls.return_value.__enter__.return_value = session
         session_cls.return_value.__exit__.return_value = False
         yield session
 
 
-def make_message(
-    msg_id: int | None,
-    role: str,
-    content: str,
-    chat_id: int = 10
-):
-    message = Message(
-        id=msg_id,
-        role=role,
-        content=content,
-        timestamp=None,
-        chat_id=chat_id
-    )
+def make_message(msg_id: int | None, role: str, content: str, chat_id: int = 10):
+    message = Message(id=msg_id, role=role, content=content, timestamp=None, chat_id=chat_id)
     message.attachments = []
 
     return message
@@ -46,12 +37,7 @@ class TestAddMessage:
 
         db_session.refresh.side_effect = lambda msg: setattr(msg, "id", 1)
 
-        result = operations.add_message(
-            10,
-            "user",
-            "Hello",
-            []
-        )
+        result = operations.add_message(10, "user", "Hello", [])
 
         db_session.add.assert_called_once()
 
@@ -75,12 +61,7 @@ class TestAddMessage:
 
         db_session.refresh.side_effect = lambda msg: None
 
-        result = operations.add_message(
-            10,
-            "user",
-            "Hello",
-            []
-        )
+        result = operations.add_message(10, "user", "Hello", [])
 
         db_session.add.assert_called_once()
         db_session.commit.assert_called_once()
@@ -97,17 +78,9 @@ class TestAddMessage:
         document = SimpleNamespace(id=20, name="file.txt")
 
         with patch.object(
-            operations,
-            "get_document_by_name",
-            return_value=document
+            operations, "get_document_by_name", return_value=document
         ) as get_document:
-
-            result = operations.add_message(
-                10,
-                "user",
-                "test attachment",
-                [{"name": "file.txt"}]
-            )
+            result = operations.add_message(10, "user", "test attachment", [{"name": "file.txt"}])
 
         message = db_session.add.call_args.args[0]
 
@@ -124,16 +97,11 @@ class TestAddMessage:
         db_session.exec.return_value.one_or_none.return_value = MagicMock()
         db_session.commit.side_effect = RuntimeError("Commit failed")
 
-        with patch.object(
-            operations, "ErrorHandler"
-        ) as handler:
-            with pytest.raises(RuntimeError, match="Commit failed"):
-                operations.add_message(
-                    10,
-                    "user",
-                    "Hello",
-                    []
-                )
+        with (
+            patch.object(operations, "ErrorHandler") as handler,
+            pytest.raises(RuntimeError, match="Commit failed"),
+        ):
+            operations.add_message(10, "user", "Hello", [])
 
         db_session.rollback.assert_called_once()
         handler.return_value.register.assert_called_once()
@@ -148,13 +116,7 @@ class TestUpdateMessage:
     def test_returns_none_when_message_does_not_exist(self, db_session):
         db_session.exec.return_value.one_or_none.return_value = None
 
-        result = operations.update_message(
-            10,
-            99,
-            "user",
-            "Updated",
-            []
-        )
+        result = operations.update_message(10, 99, "user", "Updated", [])
 
         assert result is None
 
@@ -163,21 +125,11 @@ class TestUpdateMessage:
         db_session.refresh.assert_not_called()
 
     def test_updates_message_content(self, db_session):
-        message = make_message(
-            1,
-            "user",
-            "Original"
-        )
+        message = make_message(1, "user", "Original")
 
         db_session.exec.return_value.one_or_none.return_value = message
 
-        result = operations.update_message(
-            10,
-            1,
-            "assistant",
-            "Updated",
-            []
-        )
+        result = operations.update_message(10, 1, "assistant", "Updated", [])
 
         assert message.content == "Updated"
         assert message.role == "assistant"
@@ -189,29 +141,16 @@ class TestUpdateMessage:
         assert result is message
 
     def test_appends_new_attachments(self, db_session):
-        message = make_message(
-            1,
-            "user",
-            "Hello"
-        )
+        message = make_message(1, "user", "Hello")
 
         document = SimpleNamespace(id=20, name="file.txt")
 
         db_session.exec.return_value.one_or_none.return_value = message
 
         with patch.object(
-            operations,
-            "get_document_by_name",
-            return_value=document
+            operations, "get_document_by_name", return_value=document
         ) as get_document:
-
-            result = operations.update_message(
-                10,
-                1,
-                "user",
-                "Hello",
-                [{"name": "file.txt"}]
-            )
+            result = operations.update_message(10, 1, "user", "Hello", [{"name": "file.txt"}])
 
         get_document.assert_called_once_with("file.txt")
 
@@ -225,26 +164,16 @@ class TestUpdateMessage:
         db_session.commit.assert_called_once()
 
     def test_registers_commit_failure(self, db_session):
-        message = make_message(
-            1,
-            "user",
-            "Original"
-        )
+        message = make_message(1, "user", "Original")
 
         db_session.exec.return_value.one_or_none.return_value = message
         db_session.commit.side_effect = RuntimeError("Commit failed")
 
-        with patch.object(
-            operations, "ErrorHandler"
-        ) as handler:
-            with pytest.raises(RuntimeError, match="Commit failed"):
-                operations.update_message(
-                    10,
-                    1,
-                    "assistant",
-                    "Updated",
-                    []
-                )
+        with (
+            patch.object(operations, "ErrorHandler") as handler,
+            pytest.raises(RuntimeError, match="Commit failed"),
+        ):
+            operations.update_message(10, 1, "assistant", "Updated", [])
 
         db_session.rollback.assert_called_once()
         handler.return_value.register.assert_called_once()
@@ -257,62 +186,42 @@ class TestUpdateMessage:
 
 class TestGetMessages:
     def test_returns_messages_with_attachment_metadata(self, db_session):
-        document = SimpleNamespace(
-            id=20,
-            name="file.txt",
-            size=100,
-            uri="/tmp/file.txt"
-        )
+        document = SimpleNamespace(id=20, name="file.txt", size=100, uri="/tmp/file.txt")
 
-        attachment = SimpleNamespace(
-            document=document
-        )
+        attachment = SimpleNamespace(document=document)
 
         message = SimpleNamespace(
-            id=1,
-            role="user",
-            content="Hello",
-            timestamp=None,
-            attachments=[attachment]
+            id=1, role="user", content="Hello", timestamp=None, attachments=[attachment]
         )
 
         db_session.exec.return_value.all.return_value = [message]
 
         result = operations.get_messages(10)
 
-        assert result == [{
-            "id": 1,
-            "role": "user",
-            "content": "Hello",
-            "timestamp": None,
-            "attachments": [{
-                "id": 20,
-                "name": "file.txt",
-                "size": 100,
-                "uri": "/tmp/file.txt"
-            }]
-        }]
+        assert result == [
+            {
+                "id": 1,
+                "role": "user",
+                "content": "Hello",
+                "timestamp": None,
+                "attachments": [
+                    {"id": 20, "name": "file.txt", "size": 100, "uri": "/tmp/file.txt"}
+                ],
+            }
+        ]
 
     def test_returns_messages_without_attachments(self, db_session):
         message = SimpleNamespace(
-            id=1,
-            role="assistant",
-            content="Hello",
-            timestamp=None,
-            attachments=[]
+            id=1, role="assistant", content="Hello", timestamp=None, attachments=[]
         )
 
         db_session.exec.return_value.all.return_value = [message]
 
         result = operations.get_messages(10)
 
-        assert result == [{
-            "id": 1,
-            "role": "assistant",
-            "content": "Hello",
-            "timestamp": None,
-            "attachments": []
-        }]
+        assert result == [
+            {"id": 1, "role": "assistant", "content": "Hello", "timestamp": None, "attachments": []}
+        ]
 
     def test_returns_empty_list_when_chat_has_no_messages(self, db_session):
         db_session.exec.return_value.all.return_value = []
@@ -322,11 +231,7 @@ class TestGetMessages:
 
 class TestGetMessage:
     def test_returns_message_when_found(self, db_session):
-        message = make_message(
-            1,
-            "user",
-            "Hello"
-        )
+        message = make_message(1, "user", "Hello")
 
         db_session.exec.return_value.one_or_none.return_value = message
 

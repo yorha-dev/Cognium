@@ -19,9 +19,10 @@ def registry():
 @pytest.fixture
 def ai_provider_mock():
     """Fixture to create an AIProvider subclass instance"""
+
     class MockProvider(AIProvider):
         def __init__(self, name: str, model_path: str):
-            self._model_name = name if name else ''
+            self._model_name = name if name else ""
             self._model_path = model_path if model_path else None
 
         @property
@@ -41,17 +42,13 @@ def ai_provider_mock():
         def generate(self, model_name: str, **config):
             pass
 
-    def create_element(name: str = '', path: str = '', use_defult: bool = True):
+    def create_element(name: str = "", path: str = "", use_defult: bool = True):
         if use_defult:
             provider = MockProvider(
-                name=name if name else "Mock",
-                model_path=path if path else "path/to/mock"
+                name=name if name else "Mock", model_path=path if path else "path/to/mock"
             )
         else:
-            provider = MockProvider(
-                name=name if name else '',
-                model_path=path if path else None
-            )
+            provider = MockProvider(name=name if name else "", model_path=path if path else None)
 
         return provider
 
@@ -59,7 +56,7 @@ def ai_provider_mock():
 
 
 def test_ai_registry_singleton(registry):
-    """"Validate if AIRegistry is a singleton"""
+    """ "Validate if AIRegistry is a singleton"""
     instance1 = registry
     instance2 = registry
 
@@ -83,14 +80,7 @@ def test_ai_registry_register_error(registry):
         registry.register("AIProvider")
 
 
-@pytest.mark.parametrize(
-    ("n_providers"),
-    [
-        0,
-        1,
-        2
-    ]
-)
+@pytest.mark.parametrize(("n_providers"), [0, 1, 2])
 def test_ai_registry_providers_boundary(ai_provider_mock, registry, n_providers):
     """Test the behavior of AIRegister providers()"""
     providers = [ai_provider_mock(i, f"model_{i}") for i in range(n_providers)]
@@ -130,13 +120,11 @@ def test_ai_registry_providers(registry, ai_provider_mock):
     registry.register(provider1)
     registry.register(provider2)
 
-    assert set(registry.providers) == {
-        provider1.name,
-        provider2.name
-    }
+    assert set(registry.providers) == {provider1.name, provider2.name}
 
 
 # AIProvider tests
+
 
 def test_load_model_already_loaded(ai_provider_mock):
     """Test AIProvider with already loaded model"""

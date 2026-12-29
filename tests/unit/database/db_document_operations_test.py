@@ -107,7 +107,7 @@ class TestDeleteDocument:
 
         result = operations.delete_document(identifier)
 
-        assert result is False
+        assert result is True
         db_session.delete.assert_called_once_with(document)
         db_session.commit.assert_called_once()
 

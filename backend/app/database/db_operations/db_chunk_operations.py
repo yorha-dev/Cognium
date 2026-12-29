@@ -97,7 +97,11 @@ def get_chunks(document_id: int) -> list:
 
 def chunk_similarity_search(document_id: int, query, top_k: int) -> list:
     with Session(get_engine()) as session:
-        if DbConfig.DB_PERSISTENT in CONSTRAINT:
+        persistent = (
+            DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
+        )
+
+        if persistent:
             chunks = session.exec(select(Chunk).where(
                 Chunk.document_id == document_id
             ).order_by(
@@ -118,9 +122,12 @@ def chunk_similarity_search(document_id: int, query, top_k: int) -> list:
                 a = np.asarray(chunk.embedding)
                 b = np.asarray(query)
 
-                similarity = np.dot(a, b) / (
-                    np.linalg.norm(a) * np.linalg.norm(b)
-                )
+                norm = np.linalg.norm(a) * np.linalg.norm(b)
+
+                if norm == 0:
+                    continue
+
+                similarity = float(np.dot(a, b) / norm)
 
                 scores.append((similarity, chunk))
 

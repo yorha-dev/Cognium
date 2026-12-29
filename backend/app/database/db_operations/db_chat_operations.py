@@ -1,3 +1,4 @@
+import datetime
 import traceback
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
@@ -7,8 +8,11 @@ from database.db_conn import get_engine
 from database.db_schema import Chat
 
 
-def add_chat(title: str = None) -> Chat:
-    new_chat = Chat(title=title)
+def add_chat(title: str | None = None) -> Chat:
+    new_chat = Chat(
+        title=title,
+        timestamp=datetime.datetime.now(datetime.UTC)
+    )
 
     with Session(get_engine()) as session:
         session.add(new_chat)
@@ -72,8 +76,12 @@ def update_chat(chat_id: int, title: str) -> Chat | None:
 def delete_chat(chat_id: int) -> bool:
     with Session(get_engine()) as session:
         statement = select(Chat).where(Chat.id == chat_id)
-        result = session.exec(statement)
-        session.delete(result.one())
+        chat = session.exec(statement).one_or_none()
+
+        if chat is None:
+            return False
+
+        session.delete(chat)
 
         try:
             session.commit()
@@ -97,7 +105,9 @@ def delete_chat(chat_id: int) -> bool:
 
 def get_chats() -> list[Chat]:
     with Session(get_engine()) as session:
-        chat_list = session.exec(select(Chat)).all()
+        chat_list = session.exec(
+            select(Chat).order_by(Chat.id)
+        ).all()
 
         return [chat for chat in chat_list]
 

@@ -1,3 +1,4 @@
+import datetime
 import traceback
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
@@ -7,14 +8,19 @@ from database.db_conn import get_engine
 from database.db_schema import Attachment, Document
 
 
-def create_document(name: str, size: int, uri: str) -> Document | None:
+def create_document(
+    name: str,
+    size: int,
+    uri: str,
+    doc_hash: str | None = None
+) -> Document | None:
     doc = Document(
         id=None,
-        hash=None,
+        hash=doc_hash,
         name=name,
         size=size,
         uri=uri,
-        timestamp=None
+        timestamp=datetime.datetime.now(datetime.UTC)
     )
 
     with Session(get_engine()) as session:
@@ -96,6 +102,7 @@ def delete_document(data) -> bool:
         if doc is None:
             return False
 
+        deleted_id = doc.id
         session.delete(doc)
 
         try:
@@ -115,7 +122,7 @@ def delete_document(data) -> bool:
 
             raise
 
-        return bool(session.get(Document, doc.id))
+        return session.get(Document, deleted_id) is None
 
 
 def get_documents() -> list[Document]:

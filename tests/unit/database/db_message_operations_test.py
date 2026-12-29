@@ -42,7 +42,7 @@ def make_message(
 class TestAddMessage:
     def test_creates_message_without_attachments(self, db_session):
         chat = MagicMock()
-        db_session.exec.return_value.one.return_value = chat
+        db_session.exec.return_value.one_or_none.return_value = chat
 
         db_session.refresh.side_effect = lambda msg: setattr(msg, "id", 1)
 
@@ -71,7 +71,7 @@ class TestAddMessage:
 
     def test_returns_none_when_message_has_no_id(self, db_session):
         chat = MagicMock()
-        db_session.exec.return_value.one.return_value = chat
+        db_session.exec.return_value.one_or_none.return_value = chat
 
         db_session.refresh.side_effect = lambda msg: None
 
@@ -90,7 +90,7 @@ class TestAddMessage:
 
     def test_resolves_document_attachments(self, db_session):
         chat = MagicMock()
-        db_session.exec.return_value.one.return_value = chat
+        db_session.exec.return_value.one_or_none.return_value = chat
 
         db_session.refresh.side_effect = lambda msg: setattr(msg, "id", 1)
 
@@ -121,7 +121,7 @@ class TestAddMessage:
         db_session.commit.assert_called_once()
 
     def test_registers_commit_failure(self, db_session):
-        db_session.exec.return_value.one.return_value = MagicMock()
+        db_session.exec.return_value.one_or_none.return_value = MagicMock()
         db_session.commit.side_effect = RuntimeError("Commit failed")
 
         with patch.object(

@@ -1,7 +1,8 @@
+import datetime
 import traceback
 
 from sqlalchemy.orm import selectinload
-from sqlmodel import Session, select
+from sqlmodel import Session, delete, select
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from database.db_conn import get_engine
@@ -15,30 +16,42 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
         id=None,
         role=role,
         content=content,
-        timestamp=None,
+        timestamp=datetime.datetime.now(datetime.UTC),
         chat_id=chat_id
     )
 
     msg.attachments = []
 
-    if attachments:
-        for att in attachments:
-            doc = get_document_by_name(att['name'])
-
-            if doc is None:
-                continue
-
-            msg.attachments.append(
-                Attachment(
-                    message_id=None,
-                    document_id=doc.id
-                )
-            )
-
     with Session(get_engine()) as session:
         result = session.exec(select(Chat).where(Chat.id == chat_id))
+        chat = result.one_or_none()
 
-        msg.chat = result.one()
+        if chat is None:
+            return None
+
+        if attachments:
+            seen = set()
+
+            for att in attachments:
+                name = att.get('name') if isinstance(att, dict) else None
+
+                if not name or name in seen:
+                    continue
+
+                seen.add(name)
+                doc = get_document_by_name(name)
+
+                if doc is None:
+                    continue
+
+                msg.attachments.append(
+                    Attachment(
+                        message_id=None,
+                        document_id=doc.id
+                    )
+                )
+
+        msg.chat = chat
 
         session.add(msg)
 
@@ -76,12 +89,26 @@ def update_message(chat_id: int, msg_id: int, role: str, content: str, attachmen
         msg.role = role
         msg.content = content
 
-        # Modify timestamp
-        # msg.timestamp = timestamp
+        msg.timestamp = datetime.datetime.now(datetime.UTC)
 
-        if attachments:
+        if attachments is not None:
+            session.exec(
+                delete(Attachment).where(
+                    Attachment.message_id == msg.id
+                )
+            )
+            session.flush()
+
+            seen = set()
+
             for att in attachments:
-                doc = get_document_by_name(att['name'])
+                name = att.get('name') if isinstance(att, dict) else None
+
+                if not name or name in seen:
+                    continue
+
+                seen.add(name)
+                doc = get_document_by_name(name)
 
                 if doc is None:
                     continue
@@ -122,7 +149,7 @@ def get_messages(chat_id: int) -> list[dict]:
         msg_obj_list = session.exec(
             select(Message).where(
                 Message.chat_id == chat_id
-            ).options(
+            ).order_by(Message.id).options(
                 selectinload(Message.attachments)
                 .selectinload(Attachment.document)
             )
@@ -150,6 +177,9 @@ def get_message(chat_id: int, msg_id: int):
             select(Message).where(
                 Message.chat_id == chat_id,
                 Message.id == msg_id
+            ).options(
+                selectinload(Message.attachments)
+                .selectinload(Attachment.document)
             )
         ).one_or_none()
 

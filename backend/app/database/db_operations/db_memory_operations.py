@@ -1,3 +1,4 @@
+import datetime
 import traceback
 
 import numpy as np
@@ -11,8 +12,8 @@ from database.db_schema import Memory
 
 def create_memory(used_model: str, content: str, embedding: list[float]) -> Memory | None:
     mem = Memory(
-        created_at=None, # implement
-        modified_at=None, # implement
+        created_at=datetime.datetime.now(datetime.UTC),
+        modified_at=datetime.datetime.now(datetime.UTC),
         used_model=used_model,
         content=content,
         embedding=embedding
@@ -55,6 +56,7 @@ def update_memory(mem_id: int, content: str, embedding: list[float], used_model:
         mem.content = content
         mem.embedding = embedding
         mem.used_model = used_model
+        mem.modified_at = datetime.datetime.now(datetime.UTC)
 
         session.add(mem)
 
@@ -113,7 +115,11 @@ def delete_memory(mem_id: int) -> bool:
 
 def search_memory(query, top_k: int) -> list[Memory]:
     with Session(get_engine()) as session:
-        if DbConfig.DB_PERSISTENT in CONSTRAINT:
+        persistent = (
+            DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
+        )
+
+        if persistent:
             memories = session.exec(select(Memory).order_by(
                 # Common use is Memory.embedding.cosine_distance(...)
                 # Used an alternative to avoid error lint on IDE

@@ -79,7 +79,7 @@ async def websocket(ws: WebSocket):
                 detail=str(err),
                 description="An error has ocurred during text generation.",
                 source="producer",
-                traceback=traceback.print_exception(err)
+                traceback=traceback.format_exc()
             )
 
             asyncio.run_coroutine_threadsafe(

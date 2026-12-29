@@ -90,23 +90,39 @@ class ErrorHandler:
         try:
             self._queue.put_nowait(error)
         except asyncio.QueueFull:
-            logger.error("Error event queue is full; event discarted")
+            logger.error("Error event queue is full; event discarded")
+
+    @staticmethod
+    def _format_traceback(value: object) -> str:
+        if isinstance(value, (list, tuple)):
+            return ''.join(str(item) for item in value)
+
+        return str(value)
 
     async def _dispatch(self) -> None:
         while True:
             error = await self._queue.get()
 
             try:
+                # Full details and traceback stay server-side. WebSocket
+                # clients receive only information needed by the UI.
+                logger.error(
+                    "%s [%s] %s: %s",
+                    error.code,
+                    error.category.value,
+                    error.source,
+                    error.detail
+                )
+                logger.debug(error.traceback)
+
                 payload = {
                     'type': "error",
                     'content': {
-                        'category': str(error.category),
-                        'severity': str(error.severity),
+                        'category': error.category.value,
+                        'severity': error.severity.value,
                         'code': error.code,
-                        'detail': str(error.detail),
                         'description': error.description,
                         'source': error.source,
-                        'traceback': error.traceback,
                         'timestamp': error.timestamp
                     }
                 }

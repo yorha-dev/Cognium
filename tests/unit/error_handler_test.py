@@ -256,7 +256,7 @@ async def test_enqueue_full_queue(error_handler, caplog):
 
         error_handler._enqueue(error=error)
 
-    assert "Error event queue is full; event discarted" in caplog.text
+    assert "Error event queue is full; event discarded" in caplog.text
 
     await error_handler.stop()
 
@@ -402,13 +402,13 @@ async def test_dispatch_payload_structure(error_handler):
 
     content = payload["content"]
 
-    assert content["category"] == str(ErrorCategory.NETWORK)
-    assert content["severity"] == str(ErrorSeverity.ERROR)
+    assert content["category"] == ErrorCategory.NETWORK.value
+    assert content["severity"] == ErrorSeverity.ERROR.value
     assert content["code"] == "CONNECTION_ERROR"
-    assert content["detail"] == "Connection failed"
+    assert "detail" not in content
     assert content["description"] == "Network unavailable"
     assert content["source"] == "API"
-    assert content["traceback"] == "Traceback: ..."
+    assert "traceback" not in content
     assert content["timestamp"] is not None
 
     await error_handler.stop()

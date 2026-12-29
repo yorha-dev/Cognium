@@ -602,7 +602,7 @@ async def get_transcription(request: TTSRequest):
     tts_provider_name = cfg.get('tts_provider', 'kitten')
     tts = TTSRegistry().get(tts_provider_name)
 
-    clean_text = markdown_to_tts(msg['content'])
+    clean_text = markdown_to_tts(msg.content)
 
     audio_wav = tts.synthesize(
         text=clean_text,

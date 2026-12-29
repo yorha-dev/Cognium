@@ -2,15 +2,30 @@
 
 A local-first agentic platform.
 
+<h3 align=center>Chat Page</h3>
 <table>
     <tr>
         <td>
-            <img src="assets/test_chat.png" width="400">
-            <p align="center">Chat page</p>
+            <img src="assets/chatpage_light.png" width="600">
+            <p align="center">Light mode</p>
         </td>
         <td>
-            <img src="assets/test_config_page.png" width="400">
-            <p align="center">Configuration page</p>
+            <img src="assets/chatpage_dark.png" width="600">
+            <p align="center">Dark mode</p>
+        </td>
+    </tr>
+</table>
+
+<h3 align=center>Configuration Page</h3>
+<table>
+    <tr>
+        <td>
+            <img src="assets/configpage_light.png" width="600">
+            <p align="center">Light mode</p>
+        </td>
+        <td>
+            <img src="assets/configpage_dark.png" width="600">
+            <p align="center">Dark mode</p>
         </td>
     </tr>
 </table>

@@ -445,6 +445,15 @@ class WebFetchTool(Tool):
 
         content = engine.fetch(url=kwargs['url'])
 
+        if isinstance(content, str):
+            return json.dumps({
+                'metadata': {
+                    'url': kwargs['url'],
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': content
+            })
+
         return json.dumps({
             'metadata': {
                 'url': kwargs['url'],

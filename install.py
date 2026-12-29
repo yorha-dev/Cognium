@@ -1,9 +1,11 @@
 import os
 import platform as pl
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -40,6 +42,14 @@ def success(msg: str) -> str:
 
 # Check system compatbility
 def check_system() -> None:
+    if not (3, 12) <= sys.version_info[:2] < (3, 14):
+        raise SystemExit(
+            error(
+                "Python >= 3.12 and < 3.14 is required; "
+                f"found {pl.python_version()}"
+            )
+        )
+
     if PLATFORM not in ('linux', 'windows', 'darwin'):
         raise SystemExit(error(f"Platform {PLATFORM} not supported"))
 
@@ -58,24 +68,41 @@ def check_system() -> None:
 
 # Create .env file
 def create_envfile() -> None:
-    default = """
-    DATA_PATH=''
-    DB_HOST='localhost'
-    DB_PORT='5432'
-    DB_NAME='chat'
-    DB_USER='user'
-    DB_PASSWORD='password'
-    DB_PERSISTENT='true'
-    DB_ECHO='false'
-    """
+    default = f"""
+DATA_PATH=''
+DB_HOST='localhost'
+DB_PORT='5432'
+DB_NAME='chat'
+DB_USER='cognium'
+DB_PASSWORD='{secrets.token_urlsafe(32)}'
+DB_PERSISTENT='true'
+DB_ECHO='false'
+EMBEDDING_DIM='1024'
+"""
 
-    if not Path('.env').exists():
-        with open('.env', 'w', encoding='UTF-8') as envfile:
+    env_path = ROOT / '.env'
+
+    if not env_path.exists():
+        with open(env_path, 'w', encoding='UTF-8') as envfile:
             envfile.write(default)
 
         print(success(".env file created"))
     else:
         print(success(".env file detected"))
+
+# Safely extract a zip archive, rejecting absolute paths and traversal
+def _safe_extractall(zip_file: ZipFile, destination: Path) -> None:
+    destination = Path(destination).resolve()
+
+    for member in zip_file.infolist():
+        target = (destination / member.filename).resolve()
+
+        if target != destination and destination not in target.parents:
+            raise SystemExit(
+                error("Frontend archive contains an invalid path")
+            )
+
+    zip_file.extractall(destination)
 
 # Install frontend package
 def install_frontend() -> None:
@@ -114,7 +141,7 @@ def install_frontend() -> None:
             with ZipFile(temp_file) as zip_file:
                 frontend_tmp.mkdir(parents=True, exist_ok=True)
 
-                zip_file.extractall(frontend_tmp)
+                _safe_extractall(zip_file, frontend_tmp)
 
                 if not (frontend_tmp / 'index.html').exists():
                     raise SystemExit(error('Could not extract frontend package'))
@@ -166,6 +193,9 @@ def install_frontend() -> None:
                     shutil.rmtree(frontend_path)
 
                     frontend_path.mkdir(parents=True, exist_ok=True)
+
+                    if not backup_path.exists():
+                        backup_path.mkdir(parents=True, exist_ok=True)
 
                     for item in backup_path.iterdir():
                         if item.is_file():
@@ -244,7 +274,7 @@ def install_backend_dep() -> None:
                     '--no-cache-dir', '-r',
                     'requirements.txt'
                 ],
-                cwd='backend',
+                cwd=str(ROOT / 'backend'),
                 check=True
             )
 

@@ -103,12 +103,13 @@ The `DATA` directory is automatically created, but a custom path can be configur
 
 - **`DATA_PATH`**: Custom `DATA` path.
 - **`DB_HOST`**: Database host. (Default is localhost)
-- **`DB_PORT`**: Database port. (Default is 5432)
+- **`DB_PORT`**: Database port. The Docker database is published only on `127.0.0.1`. (Default is 5432)
 - **`DB_NAME`**: Database name. (Default is chat)
-- **`DB_USER`**: Database user. (Default is user)
-- **`DB_PASSWORD`**: Database password. (Default is password)
+- **`DB_USER`**: Database user. The installer generates `cognium` by default.
+- **`DB_PASSWORD`**: Database password. The installer generates a random password when creating a new `.env`.
 - **`DB_PERSISTENT`**: Enables persistent PostgreSQL storage. When disabled, the application uses in-memory SQLite. (Default is true)
 - **`DB_ECHO`**: Defines database log messages. (Default is false)
+- **`EMBEDDING_DIM`**: Embedding vector dimension used by the database schema. It must match the selected embedding model. (Default is 1024)
 
 ## Requirements
 - Docker and Docker-compose (for PostgreSQL)

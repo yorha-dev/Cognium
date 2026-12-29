@@ -6,15 +6,45 @@ import subprocess
 import threading
 import time
 
-from dotenv import load_dotenv
-
 from install import check_system, error, install, install_frontend, message, success
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PLATFORM = pl.system().lower()
 ARCH = pl.machine() if pl.machine() != 'aarch64' else 'arm64'
 
-load_dotenv(os.path.join(ROOT, ".env"))
+
+def _load_env_file(path: str) -> None:
+    """Load .env without requiring python-dotenv on first run."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        load_dotenv = None
+
+    if load_dotenv is not None:
+        load_dotenv(path)
+        return
+
+    if not os.path.isfile(path):
+        return
+
+    with open(path, encoding='UTF-8') as envfile:
+        for line in envfile:
+            line = line.strip()
+
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+
+            key, value = line.split('=', 1)
+            key = key.strip()
+            value = value.strip()
+
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                value = value[1:-1]
+
+            os.environ.setdefault(key, value)
+
+
+_load_env_file(os.path.join(ROOT, ".env"))
 
 def start_db():
     print(message("Initializing database..."))
@@ -118,13 +148,13 @@ def main() -> None:
 
         install_frontend()
 
-    if os.getenv('DB_PERSISTENT', default='false').strip().lower() in ('1', 'y', 'yes', 'true'):
+    if os.getenv('DB_PERSISTENT', default='true').strip().lower() in ('1', 'y', 'yes', 'true'):
         database = start_db()
 
         try:
             port = int(os.getenv('DB_PORT', '5432'))
             wait_port("127.0.0.1", port, database, timeout=120)
-        except TimeoutError as err:
+        except (TimeoutError, RuntimeError) as err:
             if database:
                 database.send_signal(
                     signal.CTRL_BREAK_EVENT
@@ -138,9 +168,16 @@ def main() -> None:
 
     try:
         wait_port('127.0.0.1', 8000, backend)
-    except TimeoutError as err:
+    except (TimeoutError, RuntimeError) as err:
         if backend:
             backend.send_signal(
+                signal.CTRL_BREAK_EVENT
+                if PLATFORM == 'windows'
+                else signal.SIGINT
+            )
+
+        if database:
+            database.send_signal(
                 signal.CTRL_BREAK_EVENT
                 if PLATFORM == 'windows'
                 else signal.SIGINT

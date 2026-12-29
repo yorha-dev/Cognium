@@ -5,7 +5,7 @@ import os
 import traceback
 
 import llama_cpp.llama_chat_format as lcf
-from config import MODELS_PATH
+from config import EMBEDDING_DIM, MODELS_PATH
 from database import get_document_by_name
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from llama_cpp import Llama
@@ -259,24 +259,51 @@ class LlamacppEmbedProvider(AIProvider):
 
     @override
     def _load(self, **config) -> None:
+        # Generation parameters such as ``text`` are not model construction
+        # parameters and must not be forwarded to llama.cpp.
+        model_config = {
+            key: value
+            for key, value in config.items()
+            if key != 'text'
+        }
+
         temp_path = os.path.join(
             MODELS_PATH,
             'Embedding',
             self._model_name
         )
 
-        for file in os.listdir(temp_path):
-            name = file.lower()
+        if not os.path.isdir(temp_path):
+            raise FileNotFoundError(
+                f"Embedding model directory not found: {temp_path}"
+            )
 
-            if name.endswith('.gguf') and 'embedding' in name:
-                self._model_path = os.path.join(temp_path, file)
+        files = sorted(
+            file for file in os.listdir(temp_path)
+            if file.lower().endswith('.gguf')
+            and 'mmproj' not in file.lower()
+        )
+
+        if not files:
+            raise FileNotFoundError(
+                f"No GGUF model found in {temp_path}"
+            )
+
+        # Prefer an explicitly named embedding model when available.
+        selected_file = files[0]
+
+        for file in files:
+            if 'embedding' in file.lower():
+                selected_file = file
                 break
+
+        self._model_path = os.path.join(temp_path, selected_file)
 
         self._model = Llama(
             model_path=self._model_path,
             embedding=True,
             verbose=False,
-            **config
+            **model_config
         )
 
     @property
@@ -288,5 +315,12 @@ class LlamacppEmbedProvider(AIProvider):
         self.load_model(model_name, **config)
 
         embeddings = self._model.create_embedding(config.get('text'))
+        embedding = embeddings['data'][0]['embedding']
 
-        return embeddings['data'][0]['embedding']
+        if len(embedding) != EMBEDDING_DIM:
+            raise ValueError(
+                f"Embedding model returned {len(embedding)} dimensions; "
+                f"database expects {EMBEDDING_DIM}"
+            )
+
+        return embedding

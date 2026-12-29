@@ -3,6 +3,7 @@ import os
 import time
 import traceback
 from abc import ABC, abstractmethod
+import secrets
 from datetime import datetime
 
 import database as db
@@ -13,8 +14,8 @@ from file_handlers.file_extractor import Extractor
 
 from providers.ai_provider import AIRegistry
 from providers.llamacpp.llamacpp_provider import LlamacppProvider
-from providers.web_fetch_provider import WebFetchRegistry
-from providers.web_search_provider import WebSearchRegistry
+from providers.web_fetch_provider import WebFetchProvider, WebFetchRegistry
+from providers.web_search_provider import WebSearchProvider, WebSearchRegistry
 
 
 class Tool(ABC):
@@ -475,9 +476,10 @@ class WebSearchTool(Tool):
 
     def exec(self, **kwargs):
         t_init = time.perf_counter()
-        web_engine = WebSearchRegistry().get('ddgs')
+        query = kwargs.get('query')
+        max_results = kwargs.get('max_results', 10)
 
-        if not kwargs.get('query'):
+        if not isinstance(query, str) or not query.strip():
             return json.dumps({
                 'metadata': {
                     'latency': time.perf_counter() - t_init
@@ -485,14 +487,50 @@ class WebSearchTool(Tool):
                 'content': 'No query to search'
             })
 
-        result = web_engine.search(
-            query=kwargs['query'],
-            max_results=kwargs.get('max_results', 10)
-        )
+        try:
+            max_results = int(max_results)
+        except (TypeError, ValueError):
+            max_results = 10
+
+        max_results = max(1, min(max_results, 50))
+        web_engine = WebSearchRegistry().get('ddgs')
+
+        if not isinstance(web_engine, WebSearchProvider):
+            return json.dumps({
+                'metadata': {
+                    'query': query,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': 'Web search provider is not registered.'
+            })
+
+        try:
+            result = web_engine.search(
+                query=query,
+                max_results=max_results
+            )
+        except Exception as err:
+            ErrorHandler().register(
+                category=ErrorCategory.NETWORK,
+                severity=ErrorSeverity.ERROR,
+                code="WEB_SEARCH_ERROR",
+                detail=str(err),
+                description="Failed to search the web.",
+                source="web_search_tool",
+                traceback=traceback.format_exc()
+            )
+
+            return json.dumps({
+                'metadata': {
+                    'query': query,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': 'Web search failed.'
+            })
 
         return json.dumps({
             'metadata': {
-                'query': kwargs['query'],
+                'query': query,
                 'latency': time.perf_counter() - t_init
             },
             'content': result
@@ -542,9 +580,10 @@ class WebFetchTool(Tool):
 
     def exec(self, **kwargs):
         t_init = time.perf_counter()
+        url = kwargs.get('url')
         engine = WebFetchRegistry().get('trafilatura')
 
-        if not kwargs.get('url'):
+        if not isinstance(url, str) or not url.strip():
             return json.dumps({
                 'metadata': {
                     'latency': time.perf_counter() - t_init
@@ -552,12 +591,40 @@ class WebFetchTool(Tool):
                 'content': 'No URL to search'
             })
 
-        content = engine.fetch(url=kwargs['url'])
+        if not isinstance(engine, WebFetchProvider):
+            return json.dumps({
+                'metadata': {
+                    'url': url,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': 'Web fetch provider is not registered.'
+            })
+
+        try:
+            content = engine.fetch(url=url)
+        except Exception as err:
+            ErrorHandler().register(
+                category=ErrorCategory.NETWORK,
+                severity=ErrorSeverity.ERROR,
+                code="WEB_FETCH_ERROR",
+                detail=str(err),
+                description="Failed to fetch the requested URL.",
+                source="web_fetch_tool",
+                traceback=traceback.format_exc()
+            )
+
+            return json.dumps({
+                'metadata': {
+                    'url': url,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': 'Failed to fetch URL.'
+            })
 
         if isinstance(content, str):
             return json.dumps({
                 'metadata': {
-                    'url': kwargs['url'],
+                    'url': url,
                     'latency': time.perf_counter() - t_init
                 },
                 'content': content
@@ -565,7 +632,7 @@ class WebFetchTool(Tool):
 
         return json.dumps({
             'metadata': {
-                'url': kwargs['url'],
+                'url': url,
                 'latency': time.perf_counter() - t_init
             },
             'content': {
@@ -638,9 +705,81 @@ class ImageGenTool(Tool):
         t_init = time.perf_counter()
         model = AIRegistry().get('sdcpp')
         cfg = check_cfg_file()
+        prompt = kwargs.get('prompt')
+        negative_prompt = kwargs.get('negative_prompt', '')
+        width = kwargs.get('width', 512)
+        height = kwargs.get('height', 512)
+
+        if not isinstance(prompt, str) or not prompt.strip():
+            return json.dumps({
+                'metadata': {
+                    'prompt': prompt if isinstance(prompt, str) else '',
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': 'Invalid image prompt.'
+            })
+
+        if not isinstance(negative_prompt, str):
+            return json.dumps({
+                'metadata': {
+                    'prompt': prompt,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': 'Invalid negative prompt.'
+            })
 
         try:
-            image = model.generate(cfg['diffusion_model'], **kwargs)
+            width = int(width)
+            height = int(height)
+        except (TypeError, ValueError):
+            return json.dumps({
+                'metadata': {
+                    'prompt': prompt,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': 'Invalid image dimensions.'
+            })
+
+        if not (64 <= width <= 2048 and 64 <= height <= 2048):
+            return json.dumps({
+                'metadata': {
+                    'prompt': prompt,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': (
+                    'Image dimensions must be between 64 and 2048 pixels.'
+                )
+            })
+
+        generation_kwargs = {
+            'prompt': prompt,
+            'negative_prompt': negative_prompt,
+            'width': width,
+            'height': height
+        }
+
+        if model is None:
+            return json.dumps({
+                'metadata': {
+                    'prompt': prompt,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': 'Image generation provider is not registered.'
+            })
+
+        diffusion_model = cfg.get('diffusion_model')
+
+        if not diffusion_model:
+            return json.dumps({
+                'metadata': {
+                    'prompt': prompt,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': 'diffusion_model is not configured.'
+            })
+
+        try:
+            image = model.generate(diffusion_model, **generation_kwargs)
         except Exception as err:
             latency = time.perf_counter() - t_init
 
@@ -656,7 +795,7 @@ class ImageGenTool(Tool):
 
             return json.dumps({
                 'metadata': {
-                    'prompt': kwargs.get('prompt', ''),
+                    'prompt': prompt,
                     'latency': latency
                 },
                 'content': "Error: while generating image."
@@ -669,41 +808,84 @@ class ImageGenTool(Tool):
 
         os.makedirs(generation_path, exist_ok=True)
 
-        image_name = f'{datetime.now().strftime("%Y-%m-%d_%H_%M_%S")}.png'
+        image_name = (
+            f'{datetime.now().strftime("%Y-%m-%d_%H_%M_%S")}'
+            f'_{secrets.token_hex(4)}.png'
+        )
         image_path = os.path.join(generation_path, image_name)
 
+        if not isinstance(image, (list, tuple)) or not image:
+            return json.dumps({
+                'metadata': {
+                    'prompt': prompt,
+                    'latency': time.perf_counter() - t_init
+                },
+                'content': "Image generation returned no image."
+            })
+
         try:
-            image[0].save(image_path, format='PNG', quality=100)
+            image[0].save(image_path, format='PNG')
         except Exception as err:
             latency = time.perf_counter() - t_init
+
+            try:
+                os.unlink(image_path)
+            except OSError:
+                pass
 
             ErrorHandler().register(
                 category=ErrorCategory.FILE,
                 severity=ErrorSeverity.ERROR,
                 code="SAVE_IMAGE_ERROR",
                 detail=str(err),
-                description="Filed to save image.",
+                description="Failed to save image.",
                 source="image_gen_tool",
                 traceback=traceback.format_exception(err)
             )
 
             return json.dumps({
                 'metadata': {
-                    'prompt': kwargs.get('prompt', ''),
+                    'prompt': prompt,
                     'latency': latency
                 },
                 'content': "Failed to save image"
             })
 
-        db.create_document(
-            name=image_name,
-            size=os.path.getsize(image_path),
-            uri=image_path
-        )
+        try:
+            db.create_document(
+                name=image_name,
+                size=os.path.getsize(image_path),
+                uri=image_path
+            )
+        except Exception as err:
+            latency = time.perf_counter() - t_init
+
+            try:
+                os.unlink(image_path)
+            except OSError:
+                pass
+
+            ErrorHandler().register(
+                category=ErrorCategory.DATABASE,
+                severity=ErrorSeverity.ERROR,
+                code="SAVE_DOCUMENT_ERROR",
+                detail=str(err),
+                description="Failed to register generated image.",
+                source="image_gen_tool",
+                traceback=traceback.format_exc()
+            )
+
+            return json.dumps({
+                'metadata': {
+                    'prompt': prompt,
+                    'latency': latency
+                },
+                'content': "Failed to register generated image."
+            })
 
         return json.dumps({
             'metadata': {
-                'prompt': kwargs.get('prompt', ''),
+                'prompt': prompt,
                 'latency': time.perf_counter() - t_init
             },
             'content': {

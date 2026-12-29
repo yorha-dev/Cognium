@@ -585,7 +585,7 @@ class TestWebSearchTool:
         assert result["content"] == "No query to search"
 
     def test_delegates_search_to_provider(self):
-        engine = MagicMock()
+        engine = MagicMock(spec=tool_provider.WebSearchProvider)
         engine.search.return_value = [{"title": "Result"}]
 
         with patch.object(
@@ -643,7 +643,7 @@ class TestWebFetchTool:
         assert result["content"] == "No URL to search"
 
     def test_delegates_fetch_to_provider(self):
-        engine = MagicMock()
+        engine = MagicMock(spec=tool_provider.WebFetchProvider)
         engine.fetch.return_value = SimpleNamespace(
             url="https://example.com",
             title="Example",
@@ -749,8 +749,7 @@ class TestImageGenTool:
 
         image.save.assert_called_once_with(
             str(tmp_path / "Generated" / image_name),
-            format="PNG",
-            quality=100
+            format="PNG"
         )
 
         create_document.assert_called_once_with(
@@ -841,8 +840,7 @@ class TestImageGenTool:
 
         image.save.assert_called_once_with(
             expected_path,
-            format="PNG",
-            quality=100
+            format="PNG"
         )
 
         assert create_document.call_args.kwargs["uri"] == expected_path

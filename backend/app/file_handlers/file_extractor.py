@@ -5,6 +5,17 @@ from typing import override
 import pymupdf
 from config import PLATFORM_SLASH
 
+TEXT_EXTENSIONS = frozenset((
+    'txt',
+    'text',
+    'md',
+    'markdown',
+    'csv',
+    'tsv',
+    'json',
+    'log',
+))
+
 
 @dataclass
 class Section:
@@ -18,6 +29,15 @@ class FileExtractor(ABC):
     @abstractmethod
     def get_section(self):
         ...
+
+    def close(self) -> None:
+        ...
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
 
 class PdfExtractor(FileExtractor):
     def __init__(self, path: str):
@@ -48,10 +68,17 @@ class PdfExtractor(FileExtractor):
             yield Section(
                 file_name=self._path.split(PLATFORM_SLASH)[-1],
                 total_pages=len(self._file),
-                page=page.number,
+                page=page.number + 1,
                 section=None,
                 text=page.get_text()
             )
+
+    @override
+    def close(self) -> None:
+        file = getattr(self, '_file', None)
+
+        if file is not None:
+            file.close()
 
 class PlainTxtExtractor(FileExtractor):
     _file = None
@@ -61,8 +88,7 @@ class PlainTxtExtractor(FileExtractor):
         self._file = open(path, encoding="utf-8")
 
     def __del__(self) -> None:
-        if self._file is not None:
-            self._file.close()
+        self.close()
 
     @override
     def get_section(self):
@@ -82,13 +108,22 @@ class PlainTxtExtractor(FileExtractor):
                 text=buffer
             )
 
+    @override
+    def close(self) -> None:
+        file = getattr(self, '_file', None)
+
+        if file is not None and not file.closed:
+            file.close()
+
 class Extractor:
     @staticmethod
     def get(path: str) -> FileExtractor:
-        ext = path.split('.')[-1].lower()
+        extension = path.rsplit('.', 1)[-1].lower() if '.' in path else ''
 
-        match ext:
-            case 'pdf':
-                return PdfExtractor(path)
-            case _:
-                return PlainTxtExtractor(path)
+        if extension == 'pdf':
+            return PdfExtractor(path)
+
+        if extension in TEXT_EXTENSIONS:
+            return PlainTxtExtractor(path)
+
+        raise ValueError(f"Unsupported file type: .{extension or 'unknown'}")

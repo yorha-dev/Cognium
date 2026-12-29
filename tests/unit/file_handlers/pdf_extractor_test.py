@@ -125,11 +125,11 @@ def test_get_section(mock_pdf_factory):
     assert section.file_name == "mock_file.pdf"
     assert section.total_pages == 2
 
-    assert section.page == 0
+    assert section.page == 1
     assert section.section is None
     assert section.text == "Hello, world!"
 
-    assert sections[1].page == 1
+    assert sections[1].page == 2
     assert sections[1].text == "Second page."
 
 
@@ -166,6 +166,6 @@ def test_get_section_empty_page(mock_pdf_factory):
     assert section.file_name == file_name
     assert section.total_pages == 1
 
-    assert section.page == 0
+    assert section.page == 1
     assert section.section is None
     assert section.text == ""

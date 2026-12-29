@@ -232,6 +232,20 @@ def _approx_tokens(text: str) -> int:
 
 @router.get("/health")
 async def health():
+    def check_database():
+        from sqlalchemy import text
+
+        with db.get_engine().connect() as connection:
+            connection.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.to_thread(check_database)
+    except Exception as err:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database is unavailable"
+        ) from err
+
     return {"detail": "System is healthy"}
 
 @router.websocket('/ws')
@@ -836,7 +850,8 @@ async def delete_mcp_server(server_name: str = Body(..., embed=True)):
 
 @router.post("/chat", status_code=status.HTTP_201_CREATED)
 async def create_chat():
-    result = db.add_chat()
+    result = await asyncio.to_thread(db.add_chat)
+
     if result is not None:
         return result
 
@@ -847,31 +862,46 @@ async def create_chat():
 
 @router.patch("/chat/{chat_id}")
 async def update_chat(chat_id: int, title: str = Body(..., embed=True)):
-    if db.update_chat(chat_id, title) is not None:
-        return {"detail": f"Chat {chat_id} tltle modified"}
+    result = await asyncio.to_thread(
+        db.update_chat,
+        chat_id,
+        title
+    )
+
+    if result is not None:
+        return {"detail": f"Chat {chat_id} title modified"}
 
     raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail="Chat could not be modified"
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Could not find chat with id {chat_id}"
     )
 
 @router.delete("/chat/{chat_id}")
 async def delete_chat(chat_id: int):
-    if db.delete_chat(chat_id=chat_id):
+    result = await asyncio.to_thread(
+        db.delete_chat,
+        chat_id=chat_id
+    )
+
+    if result:
         return {"detail": "Chat successful deleted"}
 
     raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail="Chat could not be deleted"
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Could not find chat with id {chat_id}"
     )
 
 @router.get("/chat")
 async def get_chats():
-    return db.get_chats()
+    return await asyncio.to_thread(db.get_chats)
 
 @router.get('/chat/{chat_id}')
 async def get_chat(chat_id: int):
-    chat = db.get_chat(chat_id)
+    chat = await asyncio.to_thread(
+        db.get_chat,
+        chat_id
+    )
+
     if chat is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -882,7 +912,19 @@ async def get_chat(chat_id: int):
 
 @router.post("/chat/{chat_id}/message", status_code=status.HTTP_201_CREATED)
 async def save_message(chat_id: int, msg: MsgModelRequest):
-    result = db.add_message(
+    chat = await asyncio.to_thread(
+        db.get_chat,
+        chat_id
+    )
+
+    if chat is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Could not find chat with id {chat_id}"
+        )
+
+    result = await asyncio.to_thread(
+        db.add_message,
         chat_id=chat_id,
         role=msg.role,
         content=msg.content,
@@ -899,7 +941,21 @@ async def save_message(chat_id: int, msg: MsgModelRequest):
 
 @router.get("/chat/{chat_id}/message")
 async def get_messages(chat_id: int):
-    return db.get_messages(chat_id)
+    chat = await asyncio.to_thread(
+        db.get_chat,
+        chat_id
+    )
+
+    if chat is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Could not find chat with id {chat_id}"
+        )
+
+    return await asyncio.to_thread(
+        db.get_messages,
+        chat_id
+    )
 
 @router.get("/voices")
 async def get_voices():

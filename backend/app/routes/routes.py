@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import shutil
+import tempfile
 import time
 import traceback
 from platform import system
@@ -14,6 +15,7 @@ from config import (
     PATH,
     PLATFORM_SLASH,
     check_cfg_file,
+    get_config_dir,
     write_cfg_file,
 )
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
@@ -35,6 +37,100 @@ from websocket_manager import websocket_manager
 from .api_schema import ConfigRequest, MCPConfigRequest, MsgModelRequest, TTSRequest
 
 router = APIRouter()
+
+
+def _mcp_config_path() -> str:
+    return os.path.join(get_config_dir(), 'mcp_config.json')
+
+
+def _load_mcp_config() -> dict:
+    config_path = _mcp_config_path()
+
+    if not os.path.isfile(config_path):
+        return {'mcpServers': []}
+
+    try:
+        with open(config_path, encoding='UTF-8') as mcp_file:
+            content = mcp_file.read().strip()
+
+        if not content:
+            return {'mcpServers': []}
+
+        config = json.loads(content)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {'mcpServers': []}
+
+    if not isinstance(config, dict):
+        return {'mcpServers': []}
+
+    if not isinstance(config.get('mcpServers'), list):
+        config['mcpServers'] = []
+
+    return config
+
+
+def _save_mcp_config(config: dict) -> None:
+    config_dir = get_config_dir()
+    os.makedirs(config_dir, exist_ok=True)
+
+    fd, temp_path = tempfile.mkstemp(
+        dir=config_dir,
+        prefix='.mcp_config.',
+        suffix='.tmp'
+    )
+
+    try:
+        with os.fdopen(fd, 'w', encoding='UTF-8') as mcp_file:
+            json.dump(config, mcp_file)
+
+        os.replace(temp_path, _mcp_config_path())
+    except Exception:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+
+        raise
+
+
+def _validate_server_definition(server_def: dict) -> str:
+    if not isinstance(server_def, dict) or len(server_def) != 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="server_def must contain exactly one server"
+        )
+
+    server_name, settings = next(iter(server_def.items()))
+
+    if not isinstance(server_name, str) or not server_name.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Server name must be a non-empty string"
+        )
+
+    if not isinstance(settings, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Server settings must be an object"
+        )
+
+    command = settings.get('command')
+    script = settings.get('script')
+
+    if not isinstance(command, str) or not command.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Server command must be a non-empty string"
+        )
+
+    if not isinstance(script, str) or not script.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Server script must be a non-empty string"
+        )
+
+    return server_name
+
 
 @router.get("/health")
 async def health():
@@ -379,60 +475,29 @@ async def update_cfg(new_cfg: ConfigRequest):
 
 @router.get("/mcp")
 async def get_mcp_cfg():
-    config_path = os.path.join(
-        PATH[0] if PATH[0] else PATH[1],
-        'Config',
-        'mcp_config.json'
-    )
-
-    if not os.path.exists(config_path):
-        return {}
-
-    with open(config_path, encoding='UTF-8') as mcp_file:
-        try:
-            return json.loads(mcp_file.read().strip())
-        except json.JSONDecodeError:
-            return json.loads('{"mcpServers": []}')
+    return _load_mcp_config()
 
 @router.put("/mcp")
 async def set_mcp_cfg(new_cfg: MCPConfigRequest):
-    config_path = os.path.join(
-        PATH[0] if PATH[0] else PATH[1],
-        'Config',
-        'mcp_config.json'
-    )
+    server_name = _validate_server_definition(new_cfg.server_def)
+    current_cfg = _load_mcp_config()
+    servers = current_cfg['mcpServers']
 
-    if not os.path.exists(config_path):
-        os.makedirs(config_path, exist_ok=True)
-        with open(config_path, 'w', encoding='UTF-8') as file:
-            json.dump({"mcpServers": []}, file)
+    updated = False
 
-    with open(config_path, 'r+', encoding='UTF-8') as file:
-        try:
-            current_cfg = json.loads(file.read().strip())
-            file.seek(0)
-            file.truncate(0)
-        except json.JSONDecodeError:
-            current_cfg = {}
+    for index, cur_server in enumerate(servers):
+        if not isinstance(cur_server, dict) or len(cur_server) != 1:
+            continue
 
-        if current_cfg.get('mcpServers') and isinstance(current_cfg['mcpServers'], list):
-            new_server_name = next(iter(new_cfg.server_def))
-            servers = current_cfg['mcpServers']
+        if next(iter(cur_server)) == server_name:
+            servers[index] = new_cfg.server_def
+            updated = True
 
-            updated = False
-            for index, cur_server in enumerate(servers):
-                if next(iter(cur_server)) == new_server_name:
-                    servers[index] = new_cfg.server_def
-                    updated = True
+    if not updated:
+        servers.append(new_cfg.server_def)
 
-            if not updated:
-                servers.append(new_cfg.server_def)
-
-            current_cfg['mcpServers'] = servers
-
-            json.dump(current_cfg, file)
-        else:
-            json.dump({"mcpServers": [new_cfg.server_def]}, file)
+    current_cfg['mcpServers'] = servers
+    _save_mcp_config(current_cfg)
 
     await MCPClientRegistry().warmup()
 
@@ -440,52 +505,36 @@ async def set_mcp_cfg(new_cfg: MCPConfigRequest):
 
 @router.delete("/mcp")
 async def delete_mcp_server(server_name: str = Body(..., embed=True)):
-    config_path = os.path.join(
-        PATH[0] if PATH[0] else PATH[1],
-        'Config',
-        'mcp_config.json'
-    )
-
-    if not os.path.exists(config_path):
+    if not isinstance(server_name, str) or not server_name.strip():
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="MCP file not found"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="server_name must be a non-empty string"
         )
 
+    mcp_cfg = _load_mcp_config()
+    servers = mcp_cfg['mcpServers']
     del_element = None
 
-    with open(config_path, 'r+', encoding="UTF-8") as file:
-        try:
-            mcp_cfg = json.loads(file.read().strip())
-            file.seek(0)
-            file.truncate(0)
-        except json.JSONDecodeError as err:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="MCP server definition file not found"
-            ) from err
+    for index, element in enumerate(servers):
+        if not isinstance(element, dict) or len(element) != 1:
+            continue
 
-        if mcp_cfg.get('mcpServers') and isinstance(mcp_cfg['mcpServers'], list):
-            servers = mcp_cfg['mcpServers']
+        if server_name == next(iter(element)):
+            del_element = servers.pop(index)
+            break
 
-            for index, element in enumerate(servers):
-                if server_name == next(iter(element)):
-                    del_element = servers.pop(index)
-                    break
+    if del_element is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Element {server_name} does not exist"
+        )
 
-            mcp_cfg['mcpServers'] = servers
-
-        if del_element is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Element {server_name} does not exist"
-            )
-
-        json.dump(mcp_cfg, file)
+    mcp_cfg['mcpServers'] = servers
+    _save_mcp_config(mcp_cfg)
 
     await MCPClientRegistry().warmup()
 
-    return {'detail': f"MCP server {next(iter(del_element))} deleted"}
+    return {'detail': f"MCP server {server_name} deleted"}
 
 @router.post("/chat", status_code=status.HTTP_201_CREATED)
 async def create_chat():

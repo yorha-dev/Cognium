@@ -34,6 +34,7 @@ from fastapi.responses import FileResponse, Response
 from providers import (
     LlamacppProvider,
     MCPClientRegistry,
+    STTProvider,
     STTRegistry,
     TTSProvider,
     TTSRegistry,
@@ -860,15 +861,48 @@ async def get_tts_models():
 async def set_transcription(
     audio: UploadFile = File(...)
 ):
+    MAX_AUDIO_SIZE = 25 * 1024 * 1024
+    MAX_AUDIO_CHUNK = 1024 * 1024
+
     cfg = check_cfg_file()
     stt = STTRegistry().get('whispercpp')
 
-    audio_bytes = await audio.read()
+    if not isinstance(stt, STTProvider):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="STT provider is not registered"
+        )
 
-    text = stt.transcript(
-        stt_model=cfg.get('stt_model', None),
-        audio= audio_bytes
-    )
+    audio_bytes = bytearray()
+
+    try:
+        while True:
+            chunk = await audio.read(MAX_AUDIO_CHUNK)
+
+            if not chunk:
+                break
+
+            audio_bytes.extend(chunk)
+
+            if len(audio_bytes) > MAX_AUDIO_SIZE:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Audio file is too large"
+                )
+    finally:
+        await audio.close()
+
+    try:
+        text = await asyncio.to_thread(
+            stt.transcript,
+            stt_model=cfg.get('stt_model') or None,
+            audio=bytes(audio_bytes)
+        )
+    except (FileNotFoundError, ValueError) as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(err)
+        ) from err
 
     return {'text': text}
 

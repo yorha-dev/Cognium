@@ -1,9 +1,10 @@
+import contextlib
 import json
 import os
+import secrets
 import time
 import traceback
 from abc import ABC, abstractmethod
-import secrets
 from datetime import datetime
 
 import database as db
@@ -21,24 +22,23 @@ from providers.web_search_provider import WebSearchProvider, WebSearchRegistry
 class Tool(ABC):
     @property
     def get_name(self) -> str:
-        ...
+        raise NotImplementedError
 
     @property
     def get_use_schema(self) -> dict:
-        ...
+        raise NotImplementedError
 
     @property
     def description(self) -> str:
-        ...
+        raise NotImplementedError
 
     @abstractmethod
-    def exec(self, **kwargs):
-        ...
+    def exec(self, **kwargs): ...
 
 
 class ToolRegistry:
     _instance = None
-    _tools = {}
+    _tools: dict[str, Tool] = {}
 
     def __new__(cls):
         if cls._instance is None:
@@ -51,11 +51,9 @@ class ToolRegistry:
 
     @property
     def tools(self):
-        return [
-            (tool[0], tool[1]) for tool in self._tools.items()
-        ]
+        return [(tool[0], tool[1]) for tool in self._tools.items()]
 
-    def get(self, tool_name: str):
+    def get(self, tool_name: str) -> Tool | str:
         if tool_name in self._tools:
             return self._tools[tool_name]
 
@@ -64,16 +62,15 @@ class ToolRegistry:
 
 def _resolve_embedding_model_name() -> str:
     cfg = check_cfg_file()
+    embedding_model = cfg.get("embedding_model")
 
-    if cfg.get('embedding_model'):
-        return cfg['embedding_model']
+    if isinstance(embedding_model, str) and embedding_model:
+        return embedding_model
 
     model_path = LlamacppProvider().get_model_path()
 
     if not model_path:
-        raise RuntimeError(
-            "embedding_model is not configured and no text model is loaded"
-        )
+        raise RuntimeError("embedding_model is not configured and no text model is loaded")
 
     return os.path.dirname(model_path).split(PLATFORM_SLASH)[-1]
 
@@ -97,11 +94,11 @@ class RagTool(Tool):
         return cls._instance
 
     @property
-    def get_name(self):
+    def get_name(self) -> str:
         return "rag"
 
     @property
-    def get_use_schema(self):
+    def get_use_schema(self) -> dict:
         return {
             "type": "function",
             "function": {
@@ -112,98 +109,91 @@ class RagTool(Tool):
                     "properties": {
                         "file_name": {
                             "type": "string",
-                            "description": "Name of the uploaded document."
+                            "description": "Name of the uploaded document.",
                         },
-                        "query": {
-                            "type": "string",
-                            "description": "Question to search."
-                        },
-                        "top_k": {
-                            "type": "integer",
-                            "description": "Number of chunks."
-                        }
+                        "query": {"type": "string", "description": "Question to search."},
+                        "top_k": {"type": "integer", "description": "Number of chunks."},
                     },
-                    "required": [
-                        "file_name",
-                        "query"
-                    ]
-                }
-            }
+                    "required": ["file_name", "query"],
+                },
+            },
         }
 
     @property
-    def get_description(self):
+    def get_description(self) -> str:
         return "Search inside a text document and answer questions using its content."
 
     def exec(self, **kwargs):
         t_init = time.perf_counter()
-        file_name = kwargs.get('file_name')
-        query = kwargs.get('query')
-        top_k = _positive_top_k(kwargs.get('top_k'))
+        file_name = kwargs.get("file_name")
+        query = kwargs.get("query")
+        top_k = _positive_top_k(kwargs.get("top_k"))
 
         if not isinstance(file_name, str) or not file_name.strip():
-            return json.dumps({
-                'metadata': {
-                    'document': file_name,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': "Invalid file_name."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
+                    "content": "Invalid file_name.",
+                }
+            )
 
         if not isinstance(query, str) or not query.strip():
-            return json.dumps({
-                'metadata': {
-                    'document': file_name,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': "Invalid query."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
+                    "content": "Invalid query.",
+                }
+            )
 
-        embedder = AIRegistry().get('embedding')
+        embedder = AIRegistry().get("embedding")
 
         if embedder is None:
-            return json.dumps({
-                'metadata': {
-                    'document': file_name,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': "Embedding provider is not registered."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
+                    "content": "Embedding provider is not registered.",
+                }
+            )
 
         try:
             emb_model_name = _resolve_embedding_model_name()
         except (OSError, RuntimeError) as err:
-            return json.dumps({
-                'metadata': {
-                    'document': file_name,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': f"Embedding model error: {err}"
-            })
+            return json.dumps(
+                {
+                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
+                    "content": f"Embedding model error: {err}",
+                }
+            )
 
         # Verify if file chunks/embeddings were already saved on db.
         # Recalculate chunks when they were generated by another model.
         att = db.get_document_by_name(file_name)
 
         if not att:
-            return json.dumps({
-                'metadata': {
-                    'document': file_name,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': "File not found."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
+                    "content": "File not found.",
+                }
+            )
 
-        candidates = db.get_chunks(att.id)
+        document_id = att.id
+
+        if document_id is None:
+            return json.dumps(
+                {
+                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
+                    "content": "File has no id.",
+                }
+            )
+
+        candidates = db.get_chunks(document_id)
 
         if candidates:
-            existing_models = {
-                candidate.get('model')
-                for candidate in candidates
-            }
+            existing_models = {candidate.get("model") for candidate in candidates}
 
             if existing_models != {emb_model_name}:
-                db.delete_chunks(att.id)
+                db.delete_chunks(document_id)
                 candidates = []
 
         if not candidates:
@@ -213,22 +203,19 @@ class RagTool(Tool):
                 section = file.get_section()
 
                 for chunk in chunker(section):
-                    chunk.embedding = embedder.generate(
-                        emb_model_name,
-                        text=chunk.text
-                    )
+                    chunk.embedding = embedder.generate(emb_model_name, text=chunk.text)
 
                     db.save_chunk(
-                        document_id=att.id,
+                        document_id=document_id,
                         page=chunk.page,
                         section=chunk.section,
                         model=emb_model_name,
                         index=chunk.index,
                         text=chunk.text,
-                        embedding=chunk.embedding
+                        embedding=chunk.embedding,
                     )
             except Exception:
-                db.delete_chunks(att.id)
+                db.delete_chunks(document_id)
                 raise
             finally:
                 file.close()
@@ -237,25 +224,26 @@ class RagTool(Tool):
         query_emb = embedder.generate(emb_model_name, text=query)
 
         # Search chunks that match the query.
-        candidates = db.chunk_similarity_search(
-            att.id,
-            query_emb,
-            top_k
-        )
+        candidates = db.chunk_similarity_search(document_id, query_emb, top_k)
 
         # Retrieve resultant chunks. Page is None for non-paginated files.
-        return json.dumps({
-            'metadata': {
-                'document': file_name,
-                'latency': time.perf_counter() - t_init,
-                'chunks': len(candidates)
-            },
-            'content': [{
-                'page': candidate.get('page'),
-                'index': candidate['index'],
-                'text': candidate['text']
-            } for candidate in candidates]
-        })
+        return json.dumps(
+            {
+                "metadata": {
+                    "document": file_name,
+                    "latency": time.perf_counter() - t_init,
+                    "chunks": len(candidates),
+                },
+                "content": [
+                    {
+                        "page": candidate.get("page"),
+                        "index": candidate["index"],
+                        "text": candidate["text"],
+                    }
+                    for candidate in candidates
+                ],
+            }
+        )
 
 
 class SummarizeTool(Tool):
@@ -268,11 +256,11 @@ class SummarizeTool(Tool):
         return cls._instance
 
     @property
-    def get_name(self):
+    def get_name(self) -> str:
         return "summarize"
 
     @property
-    def get_use_schema(self):
+    def get_use_schema(self) -> dict:
         return {
             "type": "function",
             "function": {
@@ -283,95 +271,93 @@ class SummarizeTool(Tool):
                     "properties": {
                         "file_name": {
                             "type": "string",
-                            "description": "Name of the uploaded document."
+                            "description": "Name of the uploaded document.",
                         }
                     },
-                    "required": [
-                        "file_name"
-                    ]
-                }
-            }
+                    "required": ["file_name"],
+                },
+            },
         }
 
     @property
-    def get_description(self):
+    def get_description(self) -> str:
         return "Make a summary and extract important information from text."
 
     def exec(self, **kwargs):
         t_init = time.perf_counter()
-        file_name = kwargs.get('file_name')
+        file_name = kwargs.get("file_name")
 
         if not isinstance(file_name, str) or not file_name.strip():
-            return json.dumps({
-                'metadata': {
-                    'file_name': file_name,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': "Invalid file_name."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"file_name": file_name, "latency": time.perf_counter() - t_init},
+                    "content": "Invalid file_name.",
+                }
+            )
 
         # Verify if file summary was already saved on db.
         # Retrieve it if true instead of generate a new summary.
         doc = db.get_document_by_name(file_name)
 
         if not doc:
-            return json.dumps({
-                'metadata': {
-                    'file_name': file_name,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': "File not found."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"file_name": file_name, "latency": time.perf_counter() - t_init},
+                    "content": "File not found.",
+                }
+            )
 
-        summary = db.get_summary({
-            'document_id': doc.id
-        })
+        document_id = doc.id
+
+        if document_id is None:
+            return json.dumps(
+                {
+                    "metadata": {"file_name": file_name, "latency": time.perf_counter() - t_init},
+                    "content": "File has no id.",
+                }
+            )
+
+        summary = db.get_summary({"document_id": document_id})
 
         if summary:
-            return json.dumps({
-                'metadata': {
-                    'file_name': doc.name,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': summary.text
-            })
+            return json.dumps(
+                {
+                    "metadata": {"file_name": doc.name, "latency": time.perf_counter() - t_init},
+                    "content": summary.text,
+                }
+            )
 
         command = {
-            'role': 'system',
-            'content': (
+            "role": "system",
+            "content": (
                 "You are a document summarization system. "
                 "Summarize the supplied document directly. "
                 "Do not output a template, schema, or instructions."
-            )
+            ),
         }
 
-        model = AIRegistry().get('llamacpp')
+        model = AIRegistry().get("llamacpp")
 
         if model is None:
-            return json.dumps({
-                'metadata': {
-                    'file_name': doc.name,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': "Text model provider is not registered."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"file_name": doc.name, "latency": time.perf_counter() - t_init},
+                    "content": "Text model provider is not registered.",
+                }
+            )
 
-        model_name = check_cfg_file().get('llm_model')
+        model_name = check_cfg_file().get("llm_model")
 
         if not model_name:
             model_path = model.get_model_path()
 
             if not model_path:
-                raise RuntimeError(
-                    "llm_model is not configured and no text model is loaded"
-                )
+                raise RuntimeError("llm_model is not configured and no text model is loaded")
 
-            model_name = os.path.dirname(model_path).split(
-                PLATFORM_SLASH
-            )[-1]
+            model_name = os.path.dirname(model_path).split(PLATFORM_SLASH)[-1]
 
         # Summarize (and extract key points) from all chunks using LLM model.
-        raw_summary = ''
+        raw_summary = ""
 
         file = Extractor.get(doc.uri)
 
@@ -380,51 +366,38 @@ class SummarizeTool(Tool):
 
             for chunk in chunker(section):
                 resume_from_model = model.generate(
-                    model_name,
-                    messages=[
-                        command, {
-                            'role': 'user',
-                            'content': chunk.text
-                        }
-                    ]
+                    model_name, messages=[command, {"role": "user", "content": chunk.text}]
                 )
 
                 for stream_chunk in resume_from_model:
                     if stream_chunk.content:
                         raw_summary += stream_chunk.content
 
-                raw_summary += '\n'
+                raw_summary += "\n"
         finally:
             file.close()
 
         # Re-run the resultant summarization (and key points) to refine result.
-        refined_summary = ''
+        refined_summary = ""
         resume_from_model = model.generate(
-            model_name,
-            messages=[
-                command, {
-                    'role': 'user',
-                    'content': raw_summary
-                }
-            ]
+            model_name, messages=[command, {"role": "user", "content": raw_summary}]
         )
 
         for stream_chunk in resume_from_model:
             if stream_chunk.content:
                 refined_summary += stream_chunk.content
 
-        refined_summary += '\n'
+        refined_summary += "\n"
 
         # Save in database and retrieve the result
-        db.save_summary(doc.id, refined_summary)
+        db.save_summary(document_id, refined_summary)
 
-        return json.dumps({
-            'metadata': {
-                'file_name': doc.name,
-                'latency': time.perf_counter() - t_init
-            },
-            'content': refined_summary
-        })
+        return json.dumps(
+            {
+                "metadata": {"file_name": doc.name, "latency": time.perf_counter() - t_init},
+                "content": refined_summary,
+            }
+        )
 
 
 class WebSearchTool(Tool):
@@ -437,11 +410,11 @@ class WebSearchTool(Tool):
         return cls._instance
 
     @property
-    def get_name(self):
+    def get_name(self) -> str:
         return "web_search"
 
     @property
-    def get_use_schema(self):
+    def get_use_schema(self) -> dict:
         return {
             "type": "function",
             "function": {
@@ -450,24 +423,19 @@ class WebSearchTool(Tool):
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "query": {
-                            "type": "string",
-                            "description": "query for web search."
-                        },
+                        "query": {"type": "string", "description": "query for web search."},
                         "max_results": {
                             "type": "integer",
-                            "description": "Number of returned results."
-                        }
+                            "description": "Number of returned results.",
+                        },
                     },
-                    "required": [
-                        "query"
-                    ]
-                }
-            }
+                    "required": ["query"],
+                },
+            },
         }
 
     @property
-    def get_description(self):
+    def get_description(self) -> str:
         return (
             "Search the internet for factual and up-to-date information."
             "Returns ranked web results containing titles, URLs, domains and snippets."
@@ -476,16 +444,16 @@ class WebSearchTool(Tool):
 
     def exec(self, **kwargs):
         t_init = time.perf_counter()
-        query = kwargs.get('query')
-        max_results = kwargs.get('max_results', 10)
+        query = kwargs.get("query")
+        max_results = kwargs.get("max_results", 10)
 
         if not isinstance(query, str) or not query.strip():
-            return json.dumps({
-                'metadata': {
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'No query to search'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"latency": time.perf_counter() - t_init},
+                    "content": "No query to search",
+                }
+            )
 
         try:
             max_results = int(max_results)
@@ -493,22 +461,18 @@ class WebSearchTool(Tool):
             max_results = 10
 
         max_results = max(1, min(max_results, 50))
-        web_engine = WebSearchRegistry().get('ddgs')
+        web_engine = WebSearchRegistry().get("ddgs")
 
         if not isinstance(web_engine, WebSearchProvider):
-            return json.dumps({
-                'metadata': {
-                    'query': query,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'Web search provider is not registered.'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
+                    "content": "Web search provider is not registered.",
+                }
+            )
 
         try:
-            result = web_engine.search(
-                query=query,
-                max_results=max_results
-            )
+            result = web_engine.search(query=query, max_results=max_results)
         except Exception as err:
             ErrorHandler().register(
                 category=ErrorCategory.NETWORK,
@@ -517,24 +481,23 @@ class WebSearchTool(Tool):
                 detail=str(err),
                 description="Failed to search the web.",
                 source="web_search_tool",
-                traceback=traceback.format_exc()
+                traceback=traceback.format_exc(),
             )
 
-            return json.dumps({
-                'metadata': {
-                    'query': query,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'Web search failed.'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
+                    "content": "Web search failed.",
+                }
+            )
 
-        return json.dumps({
-            'metadata': {
-                'query': query,
-                'latency': time.perf_counter() - t_init
-            },
-            'content': result
-        })
+        return json.dumps(
+            {
+                "metadata": {"query": query, "latency": time.perf_counter() - t_init},
+                "content": result,
+            }
+        )
+
 
 class WebFetchTool(Tool):
     _instance = None
@@ -546,11 +509,11 @@ class WebFetchTool(Tool):
         return cls._instance
 
     @property
-    def get_name(self):
+    def get_name(self) -> str:
         return "web_fetch"
 
     @property
-    def get_use_schema(self):
+    def get_use_schema(self) -> dict:
         return {
             "type": "function",
             "function": {
@@ -559,20 +522,15 @@ class WebFetchTool(Tool):
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "url": {
-                            "type": "string",
-                            "description": "Target URL to fetch."
-                        }
+                        "url": {"type": "string", "description": "Target URL to fetch."}
                     },
-                    "required": [
-                        "url"
-                    ]
-                }
-            }
+                    "required": ["url"],
+                },
+            },
         }
 
     @property
-    def get_description(self):
+    def get_description(self) -> str:
         return (
             "Search a specific url on the internet"
             "Use this for deeper information search inside a web page"
@@ -580,25 +538,24 @@ class WebFetchTool(Tool):
 
     def exec(self, **kwargs):
         t_init = time.perf_counter()
-        url = kwargs.get('url')
-        engine = WebFetchRegistry().get('trafilatura')
+        url = kwargs.get("url")
+        engine = WebFetchRegistry().get("trafilatura")
 
         if not isinstance(url, str) or not url.strip():
-            return json.dumps({
-                'metadata': {
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'No URL to search'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"latency": time.perf_counter() - t_init},
+                    "content": "No URL to search",
+                }
+            )
 
         if not isinstance(engine, WebFetchProvider):
-            return json.dumps({
-                'metadata': {
-                    'url': url,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'Web fetch provider is not registered.'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
+                    "content": "Web fetch provider is not registered.",
+                }
+            )
 
         try:
             content = engine.fetch(url=url)
@@ -610,39 +567,37 @@ class WebFetchTool(Tool):
                 detail=str(err),
                 description="Failed to fetch the requested URL.",
                 source="web_fetch_tool",
-                traceback=traceback.format_exc()
+                traceback=traceback.format_exc(),
             )
 
-            return json.dumps({
-                'metadata': {
-                    'url': url,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'Failed to fetch URL.'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
+                    "content": "Failed to fetch URL.",
+                }
+            )
 
         if isinstance(content, str):
-            return json.dumps({
-                'metadata': {
-                    'url': url,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': content
-            })
+            return json.dumps(
+                {
+                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
+                    "content": content,
+                }
+            )
 
-        return json.dumps({
-            'metadata': {
-                'url': url,
-                'latency': time.perf_counter() - t_init
-            },
-            'content': {
-                'url': content.url,
-                'title': content.title,
-                'author': content.author,
-                'date': content.date,
-                'page_text': content.content
+        return json.dumps(
+            {
+                "metadata": {"url": url, "latency": time.perf_counter() - t_init},
+                "content": {
+                    "url": content.url,
+                    "title": content.title,
+                    "author": content.author,
+                    "date": content.date,
+                    "page_text": content.content,
+                },
             }
-        })
+        )
+
 
 # Image generation tool
 class ImageGenTool(Tool):
@@ -655,11 +610,11 @@ class ImageGenTool(Tool):
         return cls._instance
 
     @property
-    def get_name(self):
-        return 'generate_image'
+    def get_name(self) -> str:
+        return "generate_image"
 
     @property
-    def get_description(self):
+    def get_description(self) -> str:
         return (
             "Generate image based on a initial prompt."
             "Use this when asked for a generated image."
@@ -667,7 +622,7 @@ class ImageGenTool(Tool):
         )
 
     @property
-    def get_use_schema(self):
+    def get_use_schema(self) -> dict:
         return {
             "type": "function",
             "function": {
@@ -677,106 +632,97 @@ class ImageGenTool(Tool):
                     "properties": {
                         "prompt": {
                             "type": "string",
-                            "description": "Prompt used to generate images."
+                            "description": "Prompt used to generate images.",
                         },
                         "negative_prompt": {
                             "type": "string",
-                            "description":
-                                "Prompt that defines what to avoid on image generation (OPTIONAL)."
+                            "description": "What to avoid (OPTIONAL).",
                         },
                         "width": {
                             "type": "integer",
-                            "description": "Value used to define image generation width (OPTIONAL)."
+                            "description": "Image width (OPTIONAL).",
                         },
                         "height": {
                             "type": "integer",
-                            "description": 
-                                "Value used to define image generation height (OPTIONAL)."
-                        }
+                            "description": "Image height (OPTIONAL).",
+                        },
                     },
-                    "required": [
-                        "prompt"
-                    ]
-                }
-            }
+                    "required": ["prompt"],
+                },
+            },
         }
 
     def exec(self, **kwargs):
         t_init = time.perf_counter()
-        model = AIRegistry().get('sdcpp')
+        model = AIRegistry().get("sdcpp")
         cfg = check_cfg_file()
-        prompt = kwargs.get('prompt')
-        negative_prompt = kwargs.get('negative_prompt', '')
-        width = kwargs.get('width', 512)
-        height = kwargs.get('height', 512)
+        prompt = kwargs.get("prompt")
+        negative_prompt = kwargs.get("negative_prompt", "")
+        width = kwargs.get("width", 512)
+        height = kwargs.get("height", 512)
 
         if not isinstance(prompt, str) or not prompt.strip():
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt if isinstance(prompt, str) else '',
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'Invalid image prompt.'
-            })
+            return json.dumps(
+                {
+                    "metadata": {
+                        "prompt": prompt if isinstance(prompt, str) else "",
+                        "latency": time.perf_counter() - t_init,
+                    },
+                    "content": "Invalid image prompt.",
+                }
+            )
 
         if not isinstance(negative_prompt, str):
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'Invalid negative prompt.'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
+                    "content": "Invalid negative prompt.",
+                }
+            )
 
         try:
             width = int(width)
             height = int(height)
         except (TypeError, ValueError):
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'Invalid image dimensions.'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
+                    "content": "Invalid image dimensions.",
+                }
+            )
 
         if not (64 <= width <= 2048 and 64 <= height <= 2048):
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': (
-                    'Image dimensions must be between 64 and 2048 pixels.'
-                )
-            })
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
+                    "content": ("Image dimensions must be between 64 and 2048 pixels."),
+                }
+            )
 
         generation_kwargs = {
-            'prompt': prompt,
-            'negative_prompt': negative_prompt,
-            'width': width,
-            'height': height
+            "prompt": prompt,
+            "negative_prompt": negative_prompt,
+            "width": width,
+            "height": height,
         }
 
         if model is None:
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'Image generation provider is not registered.'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
+                    "content": "Image generation provider is not registered.",
+                }
+            )
 
-        diffusion_model = cfg.get('diffusion_model')
+        diffusion_model = cfg.get("diffusion_model")
 
         if not diffusion_model:
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': 'diffusion_model is not configured.'
-            })
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
+                    "content": "diffusion_model is not configured.",
+                }
+            )
 
         try:
             image = model.generate(diffusion_model, **generation_kwargs)
@@ -790,48 +736,41 @@ class ImageGenTool(Tool):
                 detail=str(err),
                 description="Error while generating image.",
                 source="image_gen_tool",
-                traceback=traceback.format_exception(err)
+                traceback=traceback.format_exception(err),
             )
 
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt,
-                    'latency': latency
-                },
-                'content': "Error: while generating image."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": latency},
+                    "content": "Error: while generating image.",
+                }
+            )
 
         if PATH[0]:
-            generation_path = os.path.join(PATH[0], 'Generated')
+            generation_path = os.path.join(PATH[0], "Generated")
         else:
-            generation_path = os.path.join(PATH[1], 'Generated')
+            generation_path = os.path.join(PATH[1], "Generated")
 
         os.makedirs(generation_path, exist_ok=True)
 
-        image_name = (
-            f'{datetime.now().strftime("%Y-%m-%d_%H_%M_%S")}'
-            f'_{secrets.token_hex(4)}.png'
-        )
+        image_name = f"{datetime.now().strftime('%Y-%m-%d_%H_%M_%S')}_{secrets.token_hex(4)}.png"
         image_path = os.path.join(generation_path, image_name)
 
         if not isinstance(image, (list, tuple)) or not image:
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt,
-                    'latency': time.perf_counter() - t_init
-                },
-                'content': "Image generation returned no image."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
+                    "content": "Image generation returned no image.",
+                }
+            )
 
         try:
-            image[0].save(image_path, format='PNG')
+            image[0].save(image_path, format="PNG")
         except Exception as err:
             latency = time.perf_counter() - t_init
 
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(image_path)
-            except OSError:
-                pass
 
             ErrorHandler().register(
                 category=ErrorCategory.FILE,
@@ -840,30 +779,23 @@ class ImageGenTool(Tool):
                 detail=str(err),
                 description="Failed to save image.",
                 source="image_gen_tool",
-                traceback=traceback.format_exception(err)
+                traceback=traceback.format_exception(err),
             )
 
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt,
-                    'latency': latency
-                },
-                'content': "Failed to save image"
-            })
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": latency},
+                    "content": "Failed to save image",
+                }
+            )
 
         try:
-            db.create_document(
-                name=image_name,
-                size=os.path.getsize(image_path),
-                uri=image_path
-            )
+            db.create_document(name=image_name, size=os.path.getsize(image_path), uri=image_path)
         except Exception as err:
             latency = time.perf_counter() - t_init
 
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(image_path)
-            except OSError:
-                pass
 
             ErrorHandler().register(
                 category=ErrorCategory.DATABASE,
@@ -872,23 +804,19 @@ class ImageGenTool(Tool):
                 detail=str(err),
                 description="Failed to register generated image.",
                 source="image_gen_tool",
-                traceback=traceback.format_exc()
+                traceback=traceback.format_exc(),
             )
 
-            return json.dumps({
-                'metadata': {
-                    'prompt': prompt,
-                    'latency': latency
-                },
-                'content': "Failed to register generated image."
-            })
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": latency},
+                    "content": "Failed to register generated image.",
+                }
+            )
 
-        return json.dumps({
-            'metadata': {
-                'prompt': prompt,
-                'latency': time.perf_counter() - t_init
-            },
-            'content': {
-                'image_name': image_name
+        return json.dumps(
+            {
+                "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
+                "content": {"image_name": image_name},
             }
-        })
+        )

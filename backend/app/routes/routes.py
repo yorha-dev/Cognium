@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -19,7 +20,6 @@ from config import (
     write_cfg_file,
 )
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
-from file_handlers.file_extractor import TEXT_EXTENSIONS
 from fastapi import (
     APIRouter,
     Body,
@@ -31,7 +31,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse, Response
-from pydantic import ValidationError
+from file_handlers.file_extractor import TEXT_EXTENSIONS
 from providers import (
     LlamacppProvider,
     MCPClientRegistry,
@@ -41,6 +41,7 @@ from providers import (
     TTSRegistry,
     markdown_to_tts,
 )
+from pydantic import ValidationError
 from security import validate_websocket_origin
 from websocket_manager import websocket_manager
 
@@ -59,47 +60,35 @@ router = APIRouter()
 MAX_UPLOAD_SIZE = 100 * 1024 * 1024
 UPLOAD_CHUNK_SIZE = 1024 * 1024
 ALLOWED_UPLOAD_EXTENSIONS = frozenset(
-    {'.pdf', '.png', '.jpg', '.jpeg', '.mp4'}
-    | {f'.{extension}' for extension in TEXT_EXTENSIONS}
+    {".pdf", ".png", ".jpg", ".jpeg", ".mp4"} | {f".{extension}" for extension in TEXT_EXTENSIONS}
 )
-IMAGE_EXTENSIONS = frozenset(('.png', '.jpg', '.jpeg'))
+IMAGE_EXTENSIONS = frozenset((".png", ".jpg", ".jpeg"))
 ALLOWED_MODEL_TYPES = {
-    'text': 'Text',
-    'embedding': 'Embedding',
-    'image': 'Image',
-    'stt': 'STT',
-    'tts': 'TTS'
+    "text": "Text",
+    "embedding": "Embedding",
+    "image": "Image",
+    "stt": "STT",
+    "tts": "TTS",
 }
 
 
 def _safe_upload_name(filename: str | None) -> str:
     if not isinstance(filename, str):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file name"
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file name")
 
     # Normalize both separators, including on Linux where Windows-style
     # backslashes are not path separators but could confuse later logic.
-    name = filename.replace('\\', '/').rsplit('/', 1)[-1]
+    name = filename.replace("\\", "/").rsplit("/", 1)[-1]
 
-    if (
-        not name
-        or name in ('.', '..')
-        or len(name) > 255
-        or any(ord(char) < 32 for char in name)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file name"
-        )
+    if not name or name in (".", "..") or len(name) > 255 or any(ord(char) < 32 for char in name):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file name")
 
     extension = os.path.splitext(name)[1].lower()
 
     if extension not in ALLOWED_UPLOAD_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file type: {extension or 'unknown'}"
+            detail=f"Unsupported file type: {extension or 'unknown'}",
         )
 
     return name
@@ -110,8 +99,8 @@ def _is_safe_document_path(uri: str) -> bool:
         return False
 
     data_path = os.path.realpath(get_data_path())
-    upload_path = os.path.realpath(os.path.join(data_path, 'Upload'))
-    generated_path = os.path.realpath(os.path.join(data_path, 'Generated'))
+    upload_path = os.path.realpath(os.path.join(data_path, "Upload"))
+    generated_path = os.path.realpath(os.path.join(data_path, "Generated"))
     file_path = os.path.realpath(uri)
 
     try:
@@ -124,31 +113,31 @@ def _is_safe_document_path(uri: str) -> bool:
 
 
 def _mcp_config_path() -> str:
-    return os.path.join(get_config_dir(), 'mcp_config.json')
+    return os.path.join(get_config_dir(), "mcp_config.json")
 
 
 def _load_mcp_config() -> dict:
     config_path = _mcp_config_path()
 
     if not os.path.isfile(config_path):
-        return {'mcpServers': []}
+        return {"mcpServers": []}
 
     try:
-        with open(config_path, encoding='UTF-8') as mcp_file:
+        with open(config_path, encoding="UTF-8") as mcp_file:
             content = mcp_file.read().strip()
 
         if not content:
-            return {'mcpServers': []}
+            return {"mcpServers": []}
 
         config = json.loads(content)
     except (OSError, ValueError, json.JSONDecodeError):
-        return {'mcpServers': []}
+        return {"mcpServers": []}
 
     if not isinstance(config, dict):
-        return {'mcpServers': []}
+        return {"mcpServers": []}
 
-    if not isinstance(config.get('mcpServers'), list):
-        config['mcpServers'] = []
+    if not isinstance(config.get("mcpServers"), list):
+        config["mcpServers"] = []
 
     return config
 
@@ -157,22 +146,16 @@ def _save_mcp_config(config: dict) -> None:
     config_dir = get_config_dir()
     os.makedirs(config_dir, exist_ok=True)
 
-    fd, temp_path = tempfile.mkstemp(
-        dir=config_dir,
-        prefix='.mcp_config.',
-        suffix='.tmp'
-    )
+    fd, temp_path = tempfile.mkstemp(dir=config_dir, prefix=".mcp_config.", suffix=".tmp")
 
     try:
-        with os.fdopen(fd, 'w', encoding='UTF-8') as mcp_file:
+        with os.fdopen(fd, "w", encoding="UTF-8") as mcp_file:
             json.dump(config, mcp_file)
 
         os.replace(temp_path, _mcp_config_path())
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(temp_path)
-        except OSError:
-            pass
 
         raise
 
@@ -181,36 +164,34 @@ def _validate_server_definition(server_def: dict) -> str:
     if not isinstance(server_def, dict) or len(server_def) != 1:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="server_def must contain exactly one server"
+            detail="server_def must contain exactly one server",
         )
 
     server_name, settings = next(iter(server_def.items()))
 
     if not isinstance(server_name, str) or not server_name.strip():
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Server name must be a non-empty string"
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Server name must be a non-empty string"
         )
 
     if not isinstance(settings, dict):
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Server settings must be an object"
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Server settings must be an object"
         )
 
-    command = settings.get('command')
-    script = settings.get('script')
+    command = settings.get("command")
+    script = settings.get("script")
 
     if not isinstance(command, str) or not command.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Server command must be a non-empty string"
+            detail="Server command must be a non-empty string",
         )
 
     if not isinstance(script, str) or not script.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Server script must be a non-empty string"
+            detail="Server script must be a non-empty string",
         )
 
     return server_name
@@ -220,9 +201,9 @@ def _generation_metrics(tokens: int, elapsed: float) -> dict:
     safe_elapsed = max(elapsed, 1e-6)
 
     return {
-        'generated': tokens,
-        'time': round(safe_elapsed, 2),
-        'tps': round(tokens / safe_elapsed, 2)
+        "generated": tokens,
+        "time": round(safe_elapsed, 2),
+        "tps": round(tokens / safe_elapsed, 2),
     }
 
 
@@ -242,13 +223,13 @@ async def health():
         await asyncio.to_thread(check_database)
     except Exception as err:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Database is unavailable"
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database is unavailable"
         ) from err
 
     return {"detail": "System is healthy"}
 
-@router.websocket('/ws')
+
+@router.websocket("/ws")
 async def websocket(ws: WebSocket):
     if not validate_websocket_origin(ws):
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
@@ -256,29 +237,20 @@ async def websocket(ws: WebSocket):
 
     await websocket_manager.connect(ws)
 
-    queue = asyncio.Queue()
+    queue: asyncio.Queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
     cancel_generation = threading.Event()
 
     def enqueue(value):
-        try:
-            asyncio.run_coroutine_threadsafe(
-                queue.put(value),
-                loop
-            )
-        except RuntimeError:
-            # The event loop is already shutting down.
-            pass
+        with contextlib.suppress(RuntimeError):
+            # The event loop may already be shutting down.
+            asyncio.run_coroutine_threadsafe(queue.put(value), loop)
 
     def producer(context):
         try:
             cfg = check_cfg_file()
 
-            stream = AgentExcutor().process(
-                cfg.get('llm_model', ''),
-                context,
-                **cfg
-            )
+            stream = AgentExcutor().process(cfg.get("llm_model", ""), context, **cfg)
 
             for chunk in stream:
                 if cancel_generation.is_set():
@@ -295,7 +267,7 @@ async def websocket(ws: WebSocket):
                 detail=str(err),
                 description="An error has occurred during text generation.",
                 source="producer",
-                traceback=traceback.format_exc()
+                traceback=traceback.format_exc(),
             )
 
             enqueue(None)
@@ -314,41 +286,32 @@ async def websocket(ws: WebSocket):
                 queue.get_nowait()
 
             cancel_generation.clear()
-            attachments = [
-                attachment.model_dump()
-                for attachment in request.attachments
-            ]
+            attachments = [attachment.model_dump() for attachment in request.attachments]
 
-            chat = await asyncio.to_thread(
-                db.get_chat,
-                request.chat_id or 0
-            )
+            chat = await asyncio.to_thread(db.get_chat, request.chat_id or 0)
+            new_chat = chat is None
 
-            if chat is None:
-                chat = await asyncio.to_thread(
-                    db.add_chat,
-                    request.content
-                )
+            if new_chat:
+                chat = await asyncio.to_thread(db.add_chat, request.content)
 
                 if chat is None:
                     raise RuntimeError("Failed to create chat")
 
+            if chat is None:
+                raise RuntimeError("Chat not found")
+
+            chat_id = chat.id
+
+            if chat_id is None:
+                raise RuntimeError("Chat has no id")
+
+            if new_chat:
                 await websocket_manager.send_json(
-                    ws, {
-                        "type": "content",
-                        "content": {
-                            'chat_id': 0,
-                            'new_id': chat.id
-                        }
-                    }
+                    ws, {"type": "content", "content": {"chat_id": 0, "new_id": chat_id}}
                 )
 
             user_message = await asyncio.to_thread(
-                db.add_message,
-                chat.id,
-                'user',
-                request.content,
-                attachments
+                db.add_message, chat_id, "user", request.content, attachments
             )
 
             if user_message is None:
@@ -356,60 +319,42 @@ async def websocket(ws: WebSocket):
 
             cfg = await asyncio.to_thread(check_cfg_file)
 
-            context = [{
-                'role': 'system',
-                'content': cfg.get('sys_prt', '')
-            }]
+            context = [{"role": "system", "content": cfg.get("sys_prt", "")}]
 
-            msgs = await asyncio.to_thread(
-                db.get_messages,
-                chat.id
-            )
+            msgs = await asyncio.to_thread(db.get_messages, chat_id)
 
             for message in msgs or []:
-                context.append({
-                    'role': message['role'],
-                    'content': message['content'],
-                    'attachments': [
-                        attachment['name']
-                        for attachment in message.get('attachments') or []
-                    ]
-                })
+                context.append(
+                    {
+                        "role": message["role"],
+                        "content": message["content"],
+                        "attachments": [
+                            attachment["name"] for attachment in message.get("attachments") or []
+                        ],
+                    }
+                )
 
-            msg = await asyncio.to_thread(
-                db.add_message,
-                chat.id,
-                'assistant',
-                '',
-                []
-            )
+            msg = await asyncio.to_thread(db.add_message, chat_id, "assistant", "", [])
 
-            if msg is None:
+            if msg is None or msg.id is None:
                 ErrorHandler().register(
                     category=ErrorCategory.DATABASE,
                     severity=ErrorSeverity.ERROR,
                     code="CREATE_MESSAGE_ERROR",
-                    detail=f"Unable to create message on chat {chat.id}",
+                    detail=f"Unable to create message on chat {chat_id}",
                     description="Unable to create assistant message.",
                     source="database",
-                    traceback=traceback.format_exc()
+                    traceback=traceback.format_exc(),
                 )
                 continue
 
-            await websocket_manager.send_json(ws, {
-                'type': "content",
-                'content': msg.model_dump()
-            })
+            await websocket_manager.send_json(ws, {"type": "content", "content": msg.model_dump()})
 
-            worker = threading.Thread(
-                target=producer,
-                args=(context,),
-                daemon=True
-            )
+            worker = threading.Thread(target=producer, args=(context,), daemon=True)
             worker.start()
 
-            resp = ''
-            atts = []
+            resp = ""
+            atts: list[dict] = []
             token = 0
             start = time.perf_counter()
 
@@ -428,21 +373,19 @@ async def websocket(ws: WebSocket):
                     delta = time.perf_counter() - start
 
                     sent = await websocket_manager.send_json(
-                        ws, {
+                        ws,
+                        {
                             "type": "content",
                             "content": {
-                                'id': msg.id,
-                                'chat_id': chat.id,
-                                'role': 'assistant',
-                                'status': 'generating',
-                                'content': piece.content,
-                                'attachments': piece.attachments,
-                                'metrics': _generation_metrics(
-                                    token,
-                                    delta
-                                )
-                            }
-                        }
+                                "id": msg.id,
+                                "chat_id": chat_id,
+                                "role": "assistant",
+                                "status": "generating",
+                                "content": piece.content,
+                                "attachments": piece.attachments,
+                                "metrics": _generation_metrics(token, delta),
+                            },
+                        },
                     )
 
                     if not sent:
@@ -452,19 +395,12 @@ async def websocket(ws: WebSocket):
             elapsed = time.perf_counter() - start
 
             try:
-                tokens = len(
-                    LlamacppProvider().tokenize(resp)
-                )
+                tokens = len(LlamacppProvider().tokenize(resp))
             except Exception:
                 tokens = token
 
             updated_message = await asyncio.to_thread(
-                db.update_message,
-                chat.id,
-                msg.id,
-                'assistant',
-                resp,
-                atts
+                db.update_message, chat_id, msg.id, "assistant", resp, atts
             )
 
             if updated_message is None:
@@ -475,23 +411,21 @@ async def websocket(ws: WebSocket):
                     detail=f"Unable to update message {msg.id}",
                     description="Failed to save generated assistant message.",
                     source="database",
-                    traceback=traceback.format_exc()
+                    traceback=traceback.format_exc(),
                 )
 
             await websocket_manager.send_json(
-                ws, {
+                ws,
+                {
                     "type": "content",
                     "content": {
-                        'id': msg.id,
-                        'chat_id': chat.id,
-                        'role': 'assistant',
-                        'status': 'completed',
-                        'metrics': _generation_metrics(
-                            tokens,
-                            elapsed
-                        )
-                    }
-                }
+                        "id": msg.id,
+                        "chat_id": chat_id,
+                        "role": "assistant",
+                        "status": "completed",
+                        "metrics": _generation_metrics(tokens, elapsed),
+                    },
+                },
             )
 
     except WebSocketDisconnect:
@@ -505,12 +439,13 @@ async def websocket(ws: WebSocket):
             detail=str(err),
             description="An error has occurred while handling the WebSocket.",
             source="websocket",
-            traceback=traceback.format_exc()
+            traceback=traceback.format_exc(),
         )
 
     finally:
         cancel_generation.set()
         websocket_manager.disconnect(ws)
+
 
 @router.get("/uploads/{file_name}")
 async def get_file(file_name: str):
@@ -518,43 +453,30 @@ async def get_file(file_name: str):
 
     if file is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Could not find file {file_name}"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find file {file_name}"
         )
 
     if not _is_safe_document_path(file.uri):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Could not find file {file_name}"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find file {file_name}"
         )
 
     headers = {
-        'Attachment-Id': str(file.id),
-        'File-Name': file.name,
-        'X-Content-Type-Options': 'nosniff'
+        "Attachment-Id": str(file.id),
+        "File-Name": file.name,
+        "X-Content-Type-Options": "nosniff",
     }
 
     extension = os.path.splitext(file.name)[1].lower()
-    media_type = {
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg'
-    }.get(extension)
+    media_type = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}.get(extension)
 
     if media_type is not None:
-        return FileResponse(
-            path=file.uri,
-            headers=headers,
-            media_type=media_type
-        )
+        return FileResponse(path=file.uri, headers=headers, media_type=media_type)
 
-    headers['Content-Disposition'] = 'attachment'
+    headers["Content-Disposition"] = "attachment"
 
-    return FileResponse(
-        path=file.uri,
-        headers=headers,
-        media_type='application/octet-stream'
-    )
+    return FileResponse(path=file.uri, headers=headers, media_type="application/octet-stream")
+
 
 @router.get("/uploads")
 async def get_docs():
@@ -562,49 +484,41 @@ async def get_docs():
 
 
 @router.post("/uploads")
-async def upload_files(
-    data: list[UploadFile] = File(...)
-):
-    uploads_path = os.path.join(get_data_path(), 'Upload')
+async def upload_files(data: list[UploadFile] = File(...)):
+    uploads_path = os.path.join(get_data_path(), "Upload")
     os.makedirs(uploads_path, exist_ok=True)
-    created_files = []
+    created_files: list[tuple[int, str]] = []
 
     def rollback_created_files():
         for document_id, file_path in reversed(created_files):
             try:
-                db.delete_document({'id': document_id})
+                db.delete_document({"id": document_id})
             except Exception:
-                logger.exception(
-                    "Failed to rollback uploaded document %s",
-                    document_id
-                )
+                logger.exception("Failed to rollback uploaded document %s", document_id)
 
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(file_path)
-            except OSError:
-                pass
 
     try:
         for file in data:
             filename = _safe_upload_name(file.filename)
             file_path = os.path.join(uploads_path, filename)
-            temp_path = file_path + '.part'
+            temp_fd, temp_path = tempfile.mkstemp(
+                dir=uploads_path, prefix=f".{filename}.", suffix=".part"
+            )
+            os.close(temp_fd)
 
             try:
-                if (
-                    db.get_document_by_name(filename)
-                    or os.path.exists(file_path)
-                ):
+                if db.get_document_by_name(filename) or os.path.exists(file_path):
                     raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail=f"'{filename}' already exists"
+                        status_code=status.HTTP_409_CONFLICT, detail=f"'{filename}' already exists"
                     )
 
                 size = 0
                 digest = hashlib.sha256()
 
                 try:
-                    with open(temp_path, 'wb') as buffer:
+                    with open(temp_path, "wb") as buffer:
                         while True:
                             chunk = await file.read(UPLOAD_CHUNK_SIZE)
 
@@ -616,7 +530,7 @@ async def upload_files(
                             if size > MAX_UPLOAD_SIZE:
                                 raise HTTPException(
                                     status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                                    detail=f"'{filename}' is too large"
+                                    detail=f"'{filename}' is too large",
                                 )
 
                             digest.update(chunk)
@@ -624,8 +538,7 @@ async def upload_files(
 
                     if size == 0:
                         raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"'{filename}' is empty"
+                            status_code=status.HTTP_400_BAD_REQUEST, detail=f"'{filename}' is empty"
                         )
 
                     existing = db.get_document_by_hash(digest.hexdigest())
@@ -633,35 +546,25 @@ async def upload_files(
                     if existing:
                         raise HTTPException(
                             status_code=status.HTTP_409_CONFLICT,
-                            detail=(
-                                f"'{filename}' has the same content as "
-                                f"'{existing.name}'"
-                            )
+                            detail=(f"'{filename}' has the same content as '{existing.name}'"),
                         )
 
                     os.replace(temp_path, file_path)
                 except HTTPException:
-                    try:
+                    with contextlib.suppress(OSError):
                         os.unlink(temp_path)
-                    except OSError:
-                        pass
                     raise
                 except Exception as err:
-                    try:
+                    with contextlib.suppress(OSError):
                         os.unlink(temp_path)
-                    except OSError:
-                        pass
 
                     raise HTTPException(
                         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                        detail=f"Error while handling file {filename}"
+                        detail=f"Error while handling file {filename}",
                     ) from err
 
                 saved = db.create_document(
-                    name=filename,
-                    size=size,
-                    uri=file_path,
-                    doc_hash=digest.hexdigest()
+                    name=filename, size=size, uri=file_path, doc_hash=digest.hexdigest()
                 )
 
                 if saved is None:
@@ -669,8 +572,11 @@ async def upload_files(
 
                     raise HTTPException(
                         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                        detail=f"'{filename}' could not be saved"
+                        detail=f"'{filename}' could not be saved",
                     )
+
+                if saved.id is None:
+                    raise RuntimeError("Saved document has no id")
 
                 created_files.append((saved.id, file_path))
             finally:
@@ -687,41 +593,37 @@ async def upload_files(
             detail=str(err),
             description="Failed to upload files.",
             source="upload_files",
-            traceback=traceback.format_exc()
+            traceback=traceback.format_exc(),
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error while handling uploaded files"
+            detail="Error while handling uploaded files",
         ) from err
 
-    return {'detail': "Data received"}
+    return {"detail": "Data received"}
+
 
 @router.delete("/uploads")
 async def delete_file(file_name: str = Body(..., embed=True)):
     if not isinstance(file_name, str) or not file_name.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file name"
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file name")
 
     file = db.get_document_by_name(file_name)
 
     if file is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Could not find file {file_name}"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find file {file_name}"
         )
 
     if not _is_safe_document_path(file.uri):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Could not find file {file_name}"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find file {file_name}"
         )
 
-    if not db.delete_document({'id': file.id}):
+    if not db.delete_document({"id": file.id}):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"File {file_name} could not be deleted"
+            detail=f"File {file_name} could not be deleted",
         )
 
     try:
@@ -730,12 +632,13 @@ async def delete_file(file_name: str = Body(..., embed=True)):
     except PermissionError as err:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"File {file_name} has no deletion permission"
+            detail=f"File {file_name} has no deletion permission",
         ) from err
     except OSError:
         pass
 
-    return {'detail': f"File {file_name} deleted"}
+    return {"detail": f"File {file_name} deleted"}
+
 
 @router.get("/models/{model_type}")
 async def get_models(model_type: str):
@@ -743,8 +646,7 @@ async def get_models(model_type: str):
 
     if canonical_model_type is None:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported model type: {model_type}"
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported model type: {model_type}"
         )
 
     models = []
@@ -753,7 +655,7 @@ async def get_models(model_type: str):
         if not d:
             continue
 
-        models_path = os.path.join(d, 'Models', canonical_model_type)
+        models_path = os.path.join(d, "Models", canonical_model_type)
 
         if not os.path.isdir(models_path):
             continue
@@ -766,7 +668,8 @@ async def get_models(model_type: str):
 
         break
 
-    return {'models': models}
+    return {"models": models}
+
 
 @router.get("/config")
 async def get_cfg():
@@ -776,24 +679,23 @@ async def get_cfg():
 @router.post("/config")
 async def update_cfg(new_cfg: ConfigRequest):
     current_cfg = check_cfg_file()
-    updated_cfg = {
-        **current_cfg,
-        **new_cfg.model_dump()
-    }
+    updated_cfg = {**current_cfg, **new_cfg.model_dump()}
 
     write_cfg_file(updated_cfg)
 
     return {"detail": "Config updated"}
 
+
 @router.get("/mcp")
 async def get_mcp_cfg():
     return _load_mcp_config()
+
 
 @router.put("/mcp")
 async def set_mcp_cfg(new_cfg: MCPConfigRequest):
     server_name = _validate_server_definition(new_cfg.server_def)
     current_cfg = _load_mcp_config()
-    servers = current_cfg['mcpServers']
+    servers = current_cfg["mcpServers"]
 
     updated = False
 
@@ -808,23 +710,23 @@ async def set_mcp_cfg(new_cfg: MCPConfigRequest):
     if not updated:
         servers.append(new_cfg.server_def)
 
-    current_cfg['mcpServers'] = servers
+    current_cfg["mcpServers"] = servers
     _save_mcp_config(current_cfg)
 
     await MCPClientRegistry().warmup()
 
-    return {'detail': "MCP config file updated"}
+    return {"detail": "MCP config file updated"}
+
 
 @router.delete("/mcp")
 async def delete_mcp_server(server_name: str = Body(..., embed=True)):
     if not isinstance(server_name, str) or not server_name.strip():
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="server_name must be a non-empty string"
+            status_code=status.HTTP_400_BAD_REQUEST, detail="server_name must be a non-empty string"
         )
 
     mcp_cfg = _load_mcp_config()
-    servers = mcp_cfg['mcpServers']
+    servers = mcp_cfg["mcpServers"]
     del_element = None
 
     for index, element in enumerate(servers):
@@ -837,16 +739,16 @@ async def delete_mcp_server(server_name: str = Body(..., embed=True)):
 
     if del_element is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Element {server_name} does not exist"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Element {server_name} does not exist"
         )
 
-    mcp_cfg['mcpServers'] = servers
+    mcp_cfg["mcpServers"] = servers
     _save_mcp_config(mcp_cfg)
 
     await MCPClientRegistry().warmup()
 
-    return {'detail': f"MCP server {server_name} deleted"}
+    return {"detail": f"MCP server {server_name} deleted"}
+
 
 @router.post("/chat", status_code=status.HTTP_201_CREATED)
 async def create_chat():
@@ -856,172 +758,160 @@ async def create_chat():
         return result
 
     raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail="Chat could not be saved"
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Chat could not be saved"
     )
+
 
 @router.patch("/chat/{chat_id}")
 async def update_chat(chat_id: int, title: str = Body(..., embed=True)):
-    result = await asyncio.to_thread(
-        db.update_chat,
-        chat_id,
-        title
-    )
+    result = await asyncio.to_thread(db.update_chat, chat_id, title)
 
     if result is not None:
         return {"detail": f"Chat {chat_id} title modified"}
 
     raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"Could not find chat with id {chat_id}"
+        status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find chat with id {chat_id}"
     )
+
 
 @router.delete("/chat/{chat_id}")
 async def delete_chat(chat_id: int):
-    result = await asyncio.to_thread(
-        db.delete_chat,
-        chat_id=chat_id
-    )
+    result = await asyncio.to_thread(db.delete_chat, chat_id=chat_id)
 
     if result:
         return {"detail": "Chat successful deleted"}
 
     raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"Could not find chat with id {chat_id}"
+        status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find chat with id {chat_id}"
     )
+
 
 @router.get("/chat")
 async def get_chats():
     return await asyncio.to_thread(db.get_chats)
 
-@router.get('/chat/{chat_id}')
+
+@router.get("/chat/{chat_id}")
 async def get_chat(chat_id: int):
-    chat = await asyncio.to_thread(
-        db.get_chat,
-        chat_id
-    )
+    chat = await asyncio.to_thread(db.get_chat, chat_id)
 
     if chat is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Could not find chat with id {chat_id}"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find chat with id {chat_id}"
         )
 
     return chat
 
+
 @router.post("/chat/{chat_id}/message", status_code=status.HTTP_201_CREATED)
 async def save_message(chat_id: int, msg: MsgModelRequest):
-    chat = await asyncio.to_thread(
-        db.get_chat,
-        chat_id
-    )
+    chat = await asyncio.to_thread(db.get_chat, chat_id)
 
     if chat is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Could not find chat with id {chat_id}"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find chat with id {chat_id}"
         )
 
     result = await asyncio.to_thread(
-        db.add_message,
-        chat_id=chat_id,
-        role=msg.role,
-        content=msg.content,
-        attachments=[]
+        db.add_message, chat_id=chat_id, role=msg.role, content=msg.content, attachments=[]
     )
 
     if result:
         return result
 
     raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail="Message could not be saved"
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Message could not be saved"
     )
+
 
 @router.get("/chat/{chat_id}/message")
 async def get_messages(chat_id: int):
-    chat = await asyncio.to_thread(
-        db.get_chat,
-        chat_id
-    )
+    chat = await asyncio.to_thread(db.get_chat, chat_id)
 
     if chat is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Could not find chat with id {chat_id}"
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find chat with id {chat_id}"
         )
 
-    return await asyncio.to_thread(
-        db.get_messages,
-        chat_id
-    )
+    return await asyncio.to_thread(db.get_messages, chat_id)
+
 
 @router.get("/voices")
 async def get_voices():
     cfg = check_cfg_file()
-    tts_provider_name = cfg.get('tts_provider', 'kitten') # For future implementation
-
+    tts_provider_name = cfg.get("tts_provider", "kitten")
     provider = TTSRegistry().get(tts_provider_name)
 
-    voices = provider.get_voices(cfg.get('tts_model', ''))
+    if not isinstance(provider, TTSProvider):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown TTS provider: {tts_provider_name}",
+        )
 
-    return {'voices': voices}
+    voices = await asyncio.to_thread(provider.get_voices, cfg.get("tts_model") or "")
+
+    return {"voices": voices}
+
 
 @router.post("/tts")
 async def get_transcription(request: TTSRequest):
-    msg = db.get_message(request.chat_id, request.msg_id)
-    cfg = check_cfg_file()
+    msg = await asyncio.to_thread(db.get_message, request.chat_id, request.msg_id)
 
     if not msg:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Message not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
 
-    tts_provider_name = cfg.get('tts_provider', 'kitten')
+    cfg = check_cfg_file()
+    tts_provider_name = cfg.get("tts_provider", "kitten")
     tts = TTSRegistry().get(tts_provider_name)
 
-    clean_text = markdown_to_tts(msg.content)
+    if not isinstance(tts, TTSProvider):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown TTS provider: {tts_provider_name}",
+        )
 
-    audio_wav = tts.synthesize(
-        text=clean_text,
-        voice=cfg.get('voice'),
-        speed=cfg.get('tts_speed')
-    )
+    clean_text = markdown_to_tts(str(msg.content or ""))
 
-    return Response(
-        content=audio_wav.audio,
-        media_type="audio/wav"
-    )
+    try:
+        audio_wav = await asyncio.to_thread(
+            tts.synthesize,
+            text=clean_text,
+            tts_model=cfg.get("tts_model") or "",
+            voice=cfg.get("voice") or "Rosie",
+            speed=cfg.get("tts_speed", 1.0),
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
+
+    return Response(content=audio_wav.audio, media_type="audio/wav")
+
 
 @router.get("/tts/models")
 async def get_tts_models():
     cfg = check_cfg_file()
-
-    tts_provider_name = cfg.get('tts_provider', 'kitten')
+    tts_provider_name = cfg.get("tts_provider", "kitten")
     tts = TTSRegistry().get(tts_provider_name)
 
-    models = tts.models
+    if not isinstance(tts, TTSProvider):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown TTS provider: {tts_provider_name}",
+        )
 
-    return {
-        'models': models
-    }
+    return {"models": tts.models}
+
 
 @router.post("/stt")
-async def set_transcription(
-    audio: UploadFile = File(...)
-):
+async def set_transcription(audio: UploadFile = File(...)):
     MAX_AUDIO_SIZE = 25 * 1024 * 1024
     MAX_AUDIO_CHUNK = 1024 * 1024
 
     cfg = check_cfg_file()
-    stt = STTRegistry().get('whispercpp')
+    stt = STTRegistry().get("whispercpp")
 
     if not isinstance(stt, STTProvider):
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="STT provider is not registered"
+            status_code=status.HTTP_400_BAD_REQUEST, detail="STT provider is not registered"
         )
 
     audio_bytes = bytearray()
@@ -1038,31 +928,27 @@ async def set_transcription(
             if len(audio_bytes) > MAX_AUDIO_SIZE:
                 raise HTTPException(
                     status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    detail="Audio file is too large"
+                    detail="Audio file is too large",
                 )
     finally:
         await audio.close()
 
     try:
         text = await asyncio.to_thread(
-            stt.transcript,
-            stt_model=cfg.get('stt_model') or None,
-            audio=bytes(audio_bytes)
+            stt.transcript, stt_model=cfg.get("stt_model") or None, audio=bytes(audio_bytes)
         )
     except (FileNotFoundError, ValueError) as err:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(err)
-        ) from err
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
 
-    return {'text': text}
+    return {"text": text}
+
 
 @router.get("/stt/models")
 async def get_stt_models():
     stt_model_path = os.path.join(
         MODELS_PATH,
-        'STT',
-        'whisper.cpp' # Make dynamic search for diferent providers
+        "STT",
+        "whisper.cpp",  # Make dynamic search for diferent providers
     )
 
     if not os.path.exists(stt_model_path):
@@ -1072,4 +958,4 @@ async def get_stt_models():
     for model_name in os.listdir(stt_model_path):
         models.append(model_name)
 
-    return {'models': models}
+    return {"models": models}

@@ -14,6 +14,7 @@ class Chat(SQLModel, table=True):
 
     messages: list["Message"] = Relationship(back_populates="chat", cascade_delete=True)
 
+
 class Message(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     role: str
@@ -22,8 +23,9 @@ class Message(SQLModel, table=True):
 
     attachments: list["Attachment"] = Relationship(back_populates="message", cascade_delete=True)
 
-    chat_id: int = Field(foreign_key="chat.id", nullable=False,  ondelete="CASCADE")
+    chat_id: int = Field(foreign_key="chat.id", nullable=False, ondelete="CASCADE")
     chat: Chat = Relationship(back_populates="messages")
+
 
 class Document(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
@@ -39,12 +41,14 @@ class Document(SQLModel, table=True):
 
     attachments: list["Attachment"] = Relationship(back_populates="document")
 
+
 class Attachment(SQLModel, table=True):
-    message_id: int = Field(foreign_key='message.id', primary_key=True, ondelete="CASCADE")
+    message_id: int = Field(foreign_key="message.id", primary_key=True, ondelete="CASCADE")
     document_id: int = Field(foreign_key="document.id", primary_key=True, ondelete="CASCADE")
 
     message: Message = Relationship(back_populates="attachments")
     document: Document = Relationship(back_populates="attachments")
+
 
 class Chunk(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
@@ -53,23 +57,19 @@ class Chunk(SQLModel, table=True):
     model: str
     index: int
     text: str
-    embedding: list[float] = Field(
-        sa_column=Column(Vector(EMBEDDING_DIM))
-    )
+    embedding: list[float] = Field(sa_column=Column(Vector(EMBEDDING_DIM)))
 
-    document_id: int = Field(
-        foreign_key="document.id", nullable=False, ondelete="CASCADE"
-    )
+    document_id: int = Field(foreign_key="document.id", nullable=False, ondelete="CASCADE")
     document: Document = Relationship(back_populates="chunks")
 
+
 class Summary(SQLModel, table=True):
-    document_id: int = Field(
-        foreign_key="document.id", primary_key=True, ondelete="CASCADE"
-    )
+    document_id: int = Field(foreign_key="document.id", primary_key=True, ondelete="CASCADE")
 
     text: str
 
     document: Document = Relationship(back_populates="summary")
+
 
 class Memory(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
@@ -79,6 +79,4 @@ class Memory(SQLModel, table=True):
     used_model: str
 
     content: str
-    embedding: list[float] = Field(
-        sa_column=Column(Vector(EMBEDDING_DIM))
-    )
+    embedding: list[float] = Field(sa_column=Column(Vector(EMBEDDING_DIM)))

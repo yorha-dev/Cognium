@@ -12,6 +12,7 @@ class Chunk:
     size: int
     text: str
 
+
 # Change chunker character-based to token-based
 def chunker(provider: list[Section], chunk_size=512, overlap=32):
     if chunk_size <= 0:
@@ -38,7 +39,7 @@ def chunker(provider: list[Section], chunk_size=512, overlap=32):
                 page=bucket.page,
                 section=bucket.section,
                 size=len(chunk),
-                text=chunk
+                text=chunk,
             )
 
             index += 1

@@ -1,55 +1,60 @@
 import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 
 class WebSocketAttachment(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=255)
 
 
 class WSChatRequest(BaseModel):
-    model: str | None = None
-    chat_id: int | None = None
-    content: str
+    model: str | None = Field(default=None, max_length=255)
+    chat_id: int | None = Field(default=None, ge=0)
+    content: str = Field(min_length=1, max_length=100_000)
     attachments: list[WebSocketAttachment] = Field(default_factory=list)
 
 
 class ChatRequest(BaseModel):
-    model: str
+    model: str = Field(max_length=255)
     chat: str
     prompt: str
 
+
 class MsgModelRequest(BaseModel):
-    id: int | None
-    role: str
-    content: str
-    timestamp: datetime.datetime | None
+    id: int | None = Field(default=None, ge=1)
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str = Field(max_length=1_000_000)
+    timestamp: datetime.datetime | None = None
 
 
 class ConfigRequest(BaseModel):
-    sys_prt: str
-    llm_model: str
-    embedding_model: str
-    diffusion_model: str
-    temp: float
-    max_tokens: int
-    top_k: int
-    top_p: float
-    min_p: float
-    stt_model: str
-    tts_model: str
-    voice: str
-    tts_speed: float
+    sys_prt: str = Field(max_length=50_000)
+    llm_model: str = Field(max_length=255)
+    embedding_model: str = Field(max_length=255)
+    diffusion_model: str = Field(max_length=255)
+    temp: float = Field(ge=0.0, le=2.0)
+    max_tokens: int = Field(ge=-1, le=131_072)
+    top_k: int = Field(ge=1, le=200)
+    top_p: float = Field(ge=0.0, le=1.0)
+    min_p: float = Field(ge=0.0, le=1.0)
+    stt_model: str = Field(max_length=255)
+    tts_model: str = Field(max_length=255)
+    voice: str = Field(max_length=100)
+    tts_speed: float = Field(ge=0.5, le=2.0)
+
 
 class MCPConfigRequest(BaseModel):
     server_def: dict[str, dict]
 
+
 class FileRequest(BaseModel):
-    id: int
-    name: str
-    size: int
-    path: str | None
+    id: int = Field(ge=1)
+    name: str = Field(max_length=255)
+    size: int = Field(ge=0)
+    path: str | None = None
+
 
 class TTSRequest(BaseModel):
-    chat_id: int
-    msg_id: int
+    chat_id: int = Field(ge=1)
+    msg_id: int = Field(ge=1)

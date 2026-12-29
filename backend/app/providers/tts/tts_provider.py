@@ -57,12 +57,14 @@ def markdown_to_tts(text: str) -> str:
 
     return text.strip()
 
+
 def pcm_2_wav(audio: np.ndarray, samplerate: int = 24000) -> bytes:
     buffer = io.BytesIO()
 
-    sf.write(buffer, audio, samplerate, format='WAV')
+    sf.write(buffer, audio, samplerate, format="WAV")
 
     return buffer.getvalue()
+
 
 @dataclass
 class TTSResponse:
@@ -70,22 +72,26 @@ class TTSResponse:
     samplerate: int = 24000
     audio: Any = None
 
+
 class TTSProvider(ABC):
     @property
-    def name(self):
-        ...
+    def name(self) -> str:
+        raise NotImplementedError
 
     @property
-    def models(self):
-        ...
+    def models(self) -> list[str]:
+        raise NotImplementedError
+
+    def get_voices(self, model_name: str):
+        raise NotImplementedError
 
     @abstractmethod
-    def synthesize(self, **kwargs) -> TTSResponse:
-        ...
+    def synthesize(self, **kwargs) -> TTSResponse: ...
+
 
 class TTSRegistry:
     _instance = None
-    _providers = {}
+    _providers: dict[str, TTSProvider] = {}
 
     def __new__(cls):
         if cls._instance is None:
@@ -100,16 +106,19 @@ class TTSRegistry:
     def providers(self):
         return self._providers.keys()
 
-    def get(self, provider_name: str) -> TTSProvider:
-        return self._providers[provider_name]
+    def get(self, provider_name: str) -> TTSProvider | str:
+        return self._providers.get(
+            provider_name, f"Error: {provider_name} is not a valid TTS provider."
+        )
+
 
 class KittenttsProvider(TTSProvider):
     _instance = None
-    _models = {}
-    _cache_path = ''
+    _models: dict[str, Any] = {}
+    _cache_path = ""
 
     def _get_lock(self) -> threading.RLock:
-        lock = getattr(self, '_lock', None)
+        lock = getattr(self, "_lock", None)
 
         if lock is None:
             lock = threading.RLock()
@@ -125,19 +134,13 @@ class KittenttsProvider(TTSProvider):
             model = self._models.get(model_name)
 
             if model is None:
-                model = KittenTTS(
-                    f"KittenML/{model_name}",
-                    cache_dir=self._cache_path
-                )
+                model = KittenTTS(f"KittenML/{model_name}", cache_dir=self._cache_path)
                 self._models[model_name] = model
 
         return model
 
     def __new__(cls):
-        cls._cache_path = path.join(
-            MODELS_PATH,
-            'TTS', 'Kitten'
-        )
+        cls._cache_path = path.join(MODELS_PATH, "TTS", "Kitten")
 
         if not path.exists(cls._cache_path):
             makedirs(cls._cache_path, exist_ok=True)
@@ -148,16 +151,16 @@ class KittenttsProvider(TTSProvider):
         return cls._instance
 
     @property
-    def name(self):
+    def name(self) -> str:
         return "kitten"
 
     @property
-    def models(self):
+    def models(self) -> list[str]:
         return [
-            'kitten-tts-nano-0.8',
-            'kitten-tts-nano-0.8-int8',
-            'kitten-tts-micro-0.8',
-            'kitten-tts-mini-0.8'
+            "kitten-tts-nano-0.8",
+            "kitten-tts-nano-0.8-int8",
+            "kitten-tts-micro-0.8",
+            "kitten-tts-mini-0.8",
         ]
 
     def get_voices(self, model_name: str):
@@ -167,32 +170,24 @@ class KittenttsProvider(TTSProvider):
 
     def synthesize(self, **kwargs) -> TTSResponse:
         t_init = perf_counter()
-        model = self._get_or_create_model(kwargs.get('tts_model'))
-        text = kwargs.get('text')
+        model = self._get_or_create_model(kwargs.get("tts_model"))
+        text = kwargs.get("text")
 
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Text must be a non-empty string")
 
         try:
-            speed = float(kwargs.get('speed', 1.0))
+            speed = float(kwargs.get("speed", 1.0))
         except (TypeError, ValueError):
             speed = 1.0
 
         if not 0.5 <= speed <= 2.0:
             speed = 1.0
 
-        voice = kwargs.get('voice') or 'Rosie'
+        voice = kwargs.get("voice") or "Rosie"
 
-        audio_pcm = model.generate(
-            text,
-            voice=voice,
-            speed=speed,
-            clean_text=True
-        )
+        audio_pcm = model.generate(text, voice=voice, speed=speed, clean_text=True)
 
         audio = pcm_2_wav(audio_pcm)
 
-        return TTSResponse(
-            metadata={'latency': perf_counter() - t_init},
-            audio=audio
-        )
+        return TTSResponse(metadata={"latency": perf_counter() - t_init}, audio=audio)

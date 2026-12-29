@@ -1,11 +1,12 @@
 from urllib.parse import quote_plus
+from uuid import uuid4
 
 from config import CONSTRAINT, DbConfig
 from sqlalchemy import text
-from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine
 
 _engine = None
+
 
 def get_engine():
     global _engine
@@ -15,14 +16,10 @@ def get_engine():
 
     return _engine
 
+
 def init_db():
-    echo = bool(
-        DbConfig.DB_ECHO
-        and DbConfig.DB_ECHO.strip().lower() in CONSTRAINT
-    )
-    persistent = (
-        DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
-    )
+    echo = bool(DbConfig.DB_ECHO and DbConfig.DB_ECHO.strip().lower() in CONSTRAINT)
+    persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
 
     if persistent:
         url = (
@@ -38,13 +35,17 @@ def init_db():
         with eng.begin() as connection:
             connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     else:
+        # Use a named shared-cache in-memory database. Unlike StaticPool,
+        # the engine can keep multiple pooled connections without sharing a
+        # single DBAPI connection across threads.
+        database_name = f"cognium-{uuid4().hex}"
         eng = create_engine(
-            "sqlite://",
+            (f"sqlite:///file:{database_name}?mode=memory&cache=shared&uri=true"),
             connect_args={
-                'check_same_thread': False,
+                "check_same_thread": False,
+                "timeout": 30,
             },
-            poolclass=StaticPool,
-            echo=echo
+            echo=echo,
         )
 
     SQLModel.metadata.create_all(eng)

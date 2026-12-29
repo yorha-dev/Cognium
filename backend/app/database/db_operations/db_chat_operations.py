@@ -9,10 +9,7 @@ from database.db_schema import Chat
 
 
 def add_chat(title: str | None = None) -> Chat:
-    new_chat = Chat(
-        title=title,
-        timestamp=datetime.datetime.now(datetime.UTC)
-    )
+    new_chat = Chat(title=title, timestamp=datetime.datetime.now(datetime.UTC))
 
     with Session(get_engine()) as session:
         session.add(new_chat)
@@ -29,7 +26,7 @@ def add_chat(title: str | None = None) -> Chat:
                 detail=str(e),
                 description=f"Failed to save chat {title if title else ''}",
                 source="add_chat",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -42,7 +39,7 @@ def add_chat(title: str | None = None) -> Chat:
 def update_chat(chat_id: int, title: str) -> Chat | None:
     with Session(get_engine()) as session:
         result = session.exec(select(Chat).where(Chat.id == chat_id))
-        chat = result.one_or_none()
+        chat: Chat | None = result.one_or_none()
 
         if chat is None:
             return None
@@ -63,7 +60,7 @@ def update_chat(chat_id: int, title: str) -> Chat | None:
                 detail=str(e),
                 description=f"Failed to update chat {chat_id}",
                 source="update_chat",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -93,9 +90,9 @@ def delete_chat(chat_id: int) -> bool:
                 severity=ErrorSeverity.ERROR,
                 code="DATABASE_COMMIT_ERROR",
                 detail=str(e),
-                description=f'Failed to delete chat {chat_id}',
+                description=f"Failed to delete chat {chat_id}",
                 source="delete_chat",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -106,7 +103,7 @@ def delete_chat(chat_id: int) -> bool:
 def get_chats() -> list[Chat]:
     with Session(get_engine()) as session:
         chat_list = session.exec(
-            select(Chat).order_by(Chat.id)
+            select(Chat).order_by(Chat.id)  # type: ignore[arg-type]
         ).all()
 
         return [chat for chat in chat_list]

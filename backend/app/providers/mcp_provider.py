@@ -40,10 +40,7 @@ class MCPClientProvider:
         if self._tools is None:
             return None
 
-        return [
-            f'{self._server_name}_{tool.name}'
-            for tool in self._tools.tools
-        ]
+        return [f"{self._server_name}_{tool.name}" for tool in self._tools.tools]
 
     @property
     def get_use_schema(self) -> list[dict]:
@@ -56,74 +53,69 @@ class MCPClientProvider:
             input_schema = tool.input_schema or {}
 
             parameters = {
-                'type': input_schema.get('type', 'object'),
-                'properties': input_schema.get('properties') or {}
+                "type": input_schema.get("type", "object"),
+                "properties": input_schema.get("properties") or {},
             }
 
-            if 'required' in input_schema:
-                parameters['required'] = input_schema['required']
+            if "required" in input_schema:
+                parameters["required"] = input_schema["required"]
 
-            if 'additionalProperties' in input_schema:
-                parameters['additionalProperties'] = input_schema[
-                    'additionalProperties'
-                ]
+            if "additionalProperties" in input_schema:
+                parameters["additionalProperties"] = input_schema["additionalProperties"]
 
-            schemas.append({
-                'type': 'function',
-                'function': {
-                    'name': f'{self._server_name}_{tool.name}',
-                    'description': tool.description,
-                    'parameters': parameters
+            schemas.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": f"{self._server_name}_{tool.name}",
+                        "description": tool.description,
+                        "parameters": parameters,
+                    },
                 }
-            })
+            )
 
         return schemas
 
     async def call_tool(self, tool_name: str, tool_args: dict):
         t_init = time.perf_counter()
 
-        prefix = f'{self._server_name}_'
+        prefix = f"{self._server_name}_"
 
-        if tool_name.startswith(prefix):
-            real_name = tool_name[len(prefix):]
-        else:
-            real_name = tool_name
+        real_name = tool_name[len(prefix) :] if tool_name.startswith(prefix) else tool_name
 
         async with Client(stdio_client(self._server_params)) as client:
             response = await client.call_tool(real_name, tool_args)
 
-        if getattr(response, 'isError', False):
-            raise RuntimeError(
-                f"MCP tool '{tool_name}' returned an error"
-            )
+        if getattr(response, "isError", False):
+            raise RuntimeError(f"MCP tool '{tool_name}' returned an error")
 
-        content = getattr(response, 'structured_content', None)
+        content = getattr(response, "structured_content", None)
 
         if content is None:
-            raw_content = getattr(response, 'content', None) or []
+            raw_content = getattr(response, "content", None) or []
             text_parts = []
 
             for item in raw_content:
-                text = getattr(item, 'text', None)
+                text = getattr(item, "text", None)
 
                 if text is not None:
                     text_parts.append(str(text))
 
-            content = {'result': '\n'.join(text_parts)}
+            content = {"result": "\n".join(text_parts)}
         elif not isinstance(content, dict):
-            content = {'result': content}
+            content = {"result": content}
 
-        return json.dumps({
-            'metadata': {
-                'latency': time.perf_counter() - t_init
-            },
-            'content': content.get('result')
-        })
+        return json.dumps(
+            {
+                "metadata": {"latency": time.perf_counter() - t_init},
+                "content": content.get("result"),
+            }
+        )
 
 
 class MCPClientRegistry:
     _instance = None
-    _providers = []
+    _providers: list[MCPClientProvider] = []
 
     def __new__(cls):
         if cls._instance is None:
@@ -162,7 +154,7 @@ class MCPClientRegistry:
                     detail=str(err),
                     description="Failed to write MCP parameters into file.",
                     source="mcp_client",
-                    traceback=traceback.format_exception(err)
+                    traceback=traceback.format_exception(err),
                 )
 
                 raise
@@ -177,7 +169,7 @@ class MCPClientRegistry:
                 detail="'mcpServers' must be a list",
                 description="'mcpServers' must be a list.",
                 source="mcp_client",
-                traceback=traceback.format_exc()
+                traceback=traceback.format_exc(),
             )
 
             return
@@ -220,7 +212,7 @@ class MCPClientRegistry:
                     detail=str(err),
                     description=f"Failed to initialize MCP server '{server_name}'.",
                     source="mcp_client",
-                    traceback=traceback.format_exc()
+                    traceback=traceback.format_exc(),
                 )
 
                 continue

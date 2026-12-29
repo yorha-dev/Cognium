@@ -1,8 +1,7 @@
-from typing import override
-
 import base64
 import os
 import traceback
+from typing import override
 
 import llama_cpp.llama_chat_format as lcf
 from config import EMBEDDING_DIM, MODELS_PATH
@@ -27,24 +26,24 @@ class LlamacppProvider(AIProvider):
     def __init__(self):
         # __init__ runs again for a singleton on every construction; do not
         # reset vision support while a model is already loaded.
-        if not getattr(self, '_initialized', False):
+        if not getattr(self, "_initialized", False):
             self._supports_vision = False
             self._initialized = True
 
     def _load_mmproj(self):
-        model_dir = os.path.dirname(self._model_path or '')
+        model_dir = os.path.dirname(self._model_path or "")
 
         if not model_dir or not os.path.isdir(model_dir):
             return None
 
         for file_name in sorted(os.listdir(model_dir)):
-            if 'mmproj' in file_name.lower() and file_name.lower().endswith('.gguf'):
+            if "mmproj" in file_name.lower() and file_name.lower().endswith(".gguf"):
                 return os.path.join(model_dir, file_name)
 
         return None
 
     def _load_chat_handler(self):
-        model_path = (self._model_path or '').lower()
+        model_path = (self._model_path or "").lower()
         mmproj_path = self._load_mmproj()
 
         self._supports_vision = False
@@ -53,51 +52,41 @@ class LlamacppProvider(AIProvider):
             return None
 
         handlers = (
-            ('qwen2.5-vl', lcf.Qwen25VLChatHandler),
-            ('llava-v1.5', lcf.Llava15ChatHandler),
-            ('llava-v1.6', lcf.Llava16ChatHandler),
-            ('moondream2', lcf.MoondreamChatHandler),
-            ('nanollava', lcf.NanoLlavaChatHandler),
-            ('llama-3-vision-alpha', lcf.Llama3VisionAlphaChatHandler),
-            ('minicpm-v-2.6', lcf.MiniCPMv26ChatHandler),
-            ('gemma-4', lcf.Gemma4ChatHandler),
-            ('mtmd', lcf.MTMDChatHandler),
+            ("qwen2.5-vl", lcf.Qwen25VLChatHandler),
+            ("llava-v1.5", lcf.Llava15ChatHandler),
+            ("llava-v1.6", lcf.Llava16ChatHandler),
+            ("moondream2", lcf.MoondreamChatHandler),
+            ("nanollava", lcf.NanoLlavaChatHandler),
+            ("llama-3-vision-alpha", lcf.Llama3VisionAlphaChatHandler),
+            ("minicpm-v-2.6", lcf.MiniCPMv26ChatHandler),
+            ("gemma-4", lcf.Gemma4ChatHandler),
+            ("mtmd", lcf.MTMDChatHandler),
         )
 
         for marker, handler_class in handlers:
             if marker in model_path:
                 self._supports_vision = True
-                return handler_class(
-                    clip_model_path=mmproj_path,
-                    verbose=False
-                )
+                return handler_class(clip_model_path=mmproj_path, verbose=False)
 
         return None
 
     @override
     def _load(self, **config) -> None:
-        temp_path = os.path.join(
-            MODELS_PATH,
-            'Text',
-            self._model_name
-        )
+        temp_path = os.path.join(MODELS_PATH, "Text", self._model_name)
 
         if not os.path.isdir(temp_path):
-            raise FileNotFoundError(
-                f"Text model directory not found: {temp_path}"
-            )
+            raise FileNotFoundError(f"Text model directory not found: {temp_path}")
 
         files = sorted(
-            file for file in os.listdir(temp_path)
-            if file.lower().endswith('.gguf')
-            and 'mmproj' not in file.lower()
-            and 'mtp' not in file.lower()
+            file
+            for file in os.listdir(temp_path)
+            if file.lower().endswith(".gguf")
+            and "mmproj" not in file.lower()
+            and "mtp" not in file.lower()
         )
 
         if not files:
-            raise FileNotFoundError(
-                f"No GGUF model found in {temp_path}"
-            )
+            raise FileNotFoundError(f"No GGUF model found in {temp_path}")
 
         selected_file = files[0]
 
@@ -114,15 +103,15 @@ class LlamacppProvider(AIProvider):
             chat_handler=chat_handler,
             chat_format=None,
             verbose=False,
-            n_gpu_layers=config.get('n_gpu_layers', -1),
-            flash_attn=config.get('flash_attn', False),
-            n_ctx=config.get('n_ctx', 8192)
+            n_gpu_layers=config.get("n_gpu_layers", -1),
+            flash_attn=config.get("flash_attn", False),
+            n_ctx=config.get("n_ctx", 8192),
         )
 
     @staticmethod
     def _attachment_name(attachment) -> str:
         if isinstance(attachment, dict):
-            return str(attachment.get('name', ''))
+            return str(attachment.get("name", ""))
 
         return str(attachment)
 
@@ -131,76 +120,58 @@ class LlamacppProvider(AIProvider):
         vision = self._supports_vision
 
         for msg in ctx:
-            atts = msg.get('attachments') or []
-            att_names = [
-                self._attachment_name(att)
-                for att in atts
-            ]
+            atts = msg.get("attachments") or []
+            att_names = [self._attachment_name(att) for att in atts]
             att_names = [name for name in att_names if name]
-            content = str(msg.get('content') or '')
-            att_str = ''
+            content = str(msg.get("content") or "")
+            att_str = ""
 
             if vision:
-                message = {
-                    'role': msg.get('role', 'user'),
-                    'content': []
-                }
+                message = {"role": msg.get("role", "user"), "content": []}
 
                 for att_name in att_names:
-                    extension = att_name.rsplit('.', 1)[-1].lower()
+                    extension = att_name.rsplit(".", 1)[-1].lower()
 
-                    if extension in ('jpeg', 'jpg', 'png'):
+                    if extension in ("jpeg", "jpg", "png"):
                         att = get_document_by_name(att_name)
 
-                        if att and msg.get('role') == 'user':
-                            message['content'].append({
-                                'type': 'image_url',
-                                'image_url': {
-                                    'url': self._convert_img_2_base64(att.uri)
+                        if att and msg.get("role") == "user":
+                            message["content"].append(
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": self._convert_img_2_base64(att.uri)},
                                 }
-                            })
+                            )
                     else:
-                        att_str += (
-                            f'<attachment>{att_name}</attachment>\n'
-                        )
+                        att_str += f"<attachment>{att_name}</attachment>\n"
 
-                message['content'].append({
-                    'type': 'text',
-                    'text': att_str + content
-                })
+                message["content"].append({"type": "text", "text": att_str + content})
 
                 messages.append(message)
             else:
                 if att_names:
                     att_str = "<attachment>\n"
-                    att_str += '\n'.join(att_names)
+                    att_str += "\n".join(att_names)
                     att_str += "</attachment>\n"
 
-                messages.append({
-                    'role': msg.get('role', 'user'),
-                    'content': att_str + content
-                })
+                messages.append({"role": msg.get("role", "user"), "content": att_str + content})
 
         return messages
 
     def _convert_img_2_base64(self, img_path: str) -> str:
-        extension = img_path.rsplit('.', 1)[-1].lower()
-        mime_type = {
-            'jpg': 'jpeg',
-            'jpeg': 'jpeg',
-            'png': 'png'
-        }.get(extension)
+        extension = img_path.rsplit(".", 1)[-1].lower()
+        mime_type = {"jpg": "jpeg", "jpeg": "jpeg", "png": "png"}.get(extension)
 
         if mime_type is None:
             raise ValueError(f"Unsupported image type: {extension}")
 
-        with open(img_path, 'rb') as img:
-            b64_data = base64.b64encode(img.read()).decode('utf-8')
+        with open(img_path, "rb") as img:
+            b64_data = base64.b64encode(img.read()).decode("utf-8")
             return f"data:image/{mime_type};base64,{b64_data}"
 
     @property
     def name(self) -> str:
-        return 'llamacpp'
+        return "llamacpp"
 
     def tokenize(self, data: str) -> list[int]:
         with self._get_model_lock():
@@ -210,8 +181,13 @@ class LlamacppProvider(AIProvider):
             if not self._model:
                 self.load_model(self._model_name)
 
+            model = self._model
+
+            if model is None:
+                raise RuntimeError("Model not loaded")
+
             try:
-                return self._model.tokenize(text=data.encode())
+                return list(model.tokenize(text=data.encode()))
             except Exception as err:
                 ErrorHandler().register(
                     category=ErrorCategory.INFERENCE,
@@ -220,73 +196,74 @@ class LlamacppProvider(AIProvider):
                     detail=str(err),
                     description="Error on tokenizer.",
                     source="llamacpp_provider",
-                    traceback=traceback.format_exception(err)
+                    traceback=traceback.format_exception(err),
                 )
 
                 raise
 
     def _stream_generator(self, stream):
         for chunk in stream:
-            content = chunk['choices'][0]
+            content = chunk["choices"][0]
 
             yield ModelResponse(
-                content_type='text',
-                metadata={'finish_reason': content['finish_reason']},
-                content=content['delta'].get('content', None)
+                content_type="text",
+                metadata={"finish_reason": content["finish_reason"]},
+                content=content["delta"].get("content", None),
             )
 
     def _generate_stream(self, messages: list, **config):
         with self._get_model_lock():
-            response = self._model.create_chat_completion(
+            model = self._model
+
+            if model is None:
+                raise RuntimeError("Model not loaded")
+
+            response = model.create_chat_completion(
                 messages=messages,
-                tools=config.get('tools', []),
-                tool_choice=config.get('tool_choice', 'none'),
-                response_format=config.get('response_format'),
-                max_tokens=config.get('max_tokens', -1),
-                temperature=config.get('temp', 0.8),
-                top_k=config.get('top_k', 40),
-                top_p=config.get('top_p', 0.95),
-                min_p=config.get('min_p', 0.05),
-                stream=True
+                tools=config.get("tools", []),
+                tool_choice=config.get("tool_choice", "none"),
+                response_format=config.get("response_format"),
+                max_tokens=config.get("max_tokens", -1),
+                temperature=config.get("temp", 0.8),
+                top_k=config.get("top_k", 40),
+                top_p=config.get("top_p", 0.95),
+                min_p=config.get("min_p", 0.05),
+                stream=True,
             )
 
             yield from self._stream_generator(response)
 
     @override
-    def generate(
-        self,
-        model_name,
-        **config
-    ):
+    def generate(self, model_name, **config):
         self.load_model(model_name, **config)
 
-        messages = self.format_ctx(config.get('messages', []))
-        streaming = config.get('stream', True)
+        messages = self.format_ctx(config.get("messages", []))
+        streaming = config.get("stream", True)
 
         if streaming:
-            return self._generate_stream(
-                messages,
-                **config
-            )
+            return self._generate_stream(messages, **config)
 
         with self._get_model_lock():
-            response = self._model.create_chat_completion(
+            model = self._model
+
+            if model is None:
+                raise RuntimeError("Model not loaded")
+
+            response = model.create_chat_completion(
                 messages=messages,
-                tools=config.get('tools', []),
-                tool_choice=config.get('tool_choice', 'none'),
-                response_format=config.get('response_format'),
-                max_tokens=config.get('max_tokens', -1),
-                temperature=config.get('temp', 0.8),
-                top_k=config.get('top_k', 40),
-                top_p=config.get('top_p', 0.95),
-                min_p=config.get('min_p', 0.05),
-                stream=False
+                tools=config.get("tools", []),
+                tool_choice=config.get("tool_choice", "none"),
+                response_format=config.get("response_format"),
+                max_tokens=config.get("max_tokens", -1),
+                temperature=config.get("temp", 0.8),
+                top_k=config.get("top_k", 40),
+                top_p=config.get("top_p", 0.95),
+                min_p=config.get("min_p", 0.05),
+                stream=False,
             )
 
-            return ModelResponse(
-                content_type='text',
-                content=response['choices'][0]['message']
-            )
+            return ModelResponse(content_type="text", content=response["choices"][0]["message"])
+
 
 class LlamacppEmbedProvider(AIProvider):
     _instance = None
@@ -302,61 +279,53 @@ class LlamacppEmbedProvider(AIProvider):
     def _load(self, **config) -> None:
         # Generation parameters such as ``text`` are not model construction
         # parameters and must not be forwarded to llama.cpp.
-        model_config = {
-            key: value
-            for key, value in config.items()
-            if key != 'text'
-        }
+        model_config = {key: value for key, value in config.items() if key != "text"}
 
-        temp_path = os.path.join(
-            MODELS_PATH,
-            'Embedding',
-            self._model_name
-        )
+        temp_path = os.path.join(MODELS_PATH, "Embedding", self._model_name)
 
         if not os.path.isdir(temp_path):
-            raise FileNotFoundError(
-                f"Embedding model directory not found: {temp_path}"
-            )
+            raise FileNotFoundError(f"Embedding model directory not found: {temp_path}")
 
         files = sorted(
-            file for file in os.listdir(temp_path)
-            if file.lower().endswith('.gguf')
-            and 'mmproj' not in file.lower()
+            file
+            for file in os.listdir(temp_path)
+            if file.lower().endswith(".gguf") and "mmproj" not in file.lower()
         )
 
         if not files:
-            raise FileNotFoundError(
-                f"No GGUF model found in {temp_path}"
-            )
+            raise FileNotFoundError(f"No GGUF model found in {temp_path}")
 
         # Prefer an explicitly named embedding model when available.
         selected_file = files[0]
 
         for file in files:
-            if 'embedding' in file.lower():
+            if "embedding" in file.lower():
                 selected_file = file
                 break
 
         self._model_path = os.path.join(temp_path, selected_file)
 
         self._model = Llama(
-            model_path=self._model_path,
-            embedding=True,
-            verbose=False,
-            **model_config
+            model_path=self._model_path, embedding=True, verbose=False, **model_config
         )
 
     @property
     def name(self) -> str:
-        return 'embedding'
+        return "embedding"
 
     @override
     def generate(self, model_name, **config):
         self.load_model(model_name, **config)
 
-        embeddings = self._model.create_embedding(config.get('text'))
-        embedding = embeddings['data'][0]['embedding']
+        with self._get_model_lock():
+            model = self._model
+
+            if model is None:
+                raise RuntimeError("Model not loaded")
+
+            embeddings = model.create_embedding(config.get("text"))
+
+        embedding = embeddings["data"][0]["embedding"]
 
         if len(embedding) != EMBEDDING_DIM:
             raise ValueError(

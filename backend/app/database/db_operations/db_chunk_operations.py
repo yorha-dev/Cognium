@@ -16,7 +16,7 @@ def save_chunk(
     model: str,
     index: int,
     text: str,
-    embedding: list[float]
+    embedding: list[float],
 ):
     chunk = Chunk(
         id=None,
@@ -26,7 +26,7 @@ def save_chunk(
         model=model,
         index=index,
         text=text,
-        embedding=embedding
+        embedding=embedding,
     )
 
     with Session(get_engine()) as session:
@@ -48,18 +48,21 @@ def save_chunk(
                 detail=str(e),
                 description="Failed to save chunk.",
                 source="save_chunk",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
 
         return chunk.model_dump()
 
+
 def delete_chunks(document_id: int) -> None:
     with Session(get_engine()) as session:
-        session.exec(delete(Chunk).where(
-            Chunk.document_id == document_id
-        ))
+        session.exec(
+            delete(Chunk).where(
+                Chunk.document_id == document_id  # type: ignore[arg-type]
+            )
+        )
 
         try:
             session.commit()
@@ -73,50 +76,49 @@ def delete_chunks(document_id: int) -> None:
                 detail=str(e),
                 description="Failed to delete chunks",
                 source="delete_chunk",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
 
+
 def get_chunk(document_id: int, index: int):
     with Session(get_engine()) as session:
-        result = session.exec(select(Chunk).where(
-            Chunk.document_id == document_id, Chunk.index == index
-        )).one_or_none()
+        result = session.exec(
+            select(Chunk).where(Chunk.document_id == document_id, Chunk.index == index)
+        ).one_or_none()
 
         return result.model_dump() if result else None
 
-def get_chunks(document_id: int) -> list:
-    with Session(get_engine()) as session:
-        chunks = session.exec(select(Chunk).where(Chunk.document_id  == document_id)).all()
 
-        if chunks is None:
-            return None
+def get_chunks(document_id: int) -> list[dict]:
+    with Session(get_engine()) as session:
+        chunks = session.exec(select(Chunk).where(Chunk.document_id == document_id)).all()
 
         return [chunk.model_dump() for chunk in chunks]
 
-def chunk_similarity_search(document_id: int, query, top_k: int) -> list:
+
+def chunk_similarity_search(document_id: int, query: list[float], top_k: int) -> list[dict]:
     with Session(get_engine()) as session:
-        persistent = (
-            DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
-        )
+        persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
 
         if persistent:
-            chunks = session.exec(select(Chunk).where(
-                Chunk.document_id == document_id
-            ).order_by(
-                # Common use is Chunk.embedding.cosine_distance(...)
-                # Used an alternative to avoid error lint on IDE
-                Chunk.__table__.columns.embedding.cosine_distance(query)).limit(top_k)
+            chunks = session.exec(
+                select(Chunk)
+                .where(Chunk.document_id == document_id)
+                .order_by(
+                    # Common use is Chunk.embedding.cosine_distance(...)
+                    # Used an alternative to avoid error lint on IDE
+                    Chunk.__table__.columns.embedding.cosine_distance(query)  # type: ignore[attr-defined]
+                )
+                .limit(top_k)
             ).all()
 
             return [chunk.model_dump() for chunk in chunks]
         else:
-            all_chunks = session.exec(select(Chunk).where(
-                Chunk.document_id == document_id
-            )).all()
+            all_chunks = session.exec(select(Chunk).where(Chunk.document_id == document_id)).all()
 
-            scores = []
+            scores: list[tuple[float, Chunk]] = []
 
             for chunk in all_chunks:
                 a = np.asarray(chunk.embedding)
@@ -131,11 +133,8 @@ def chunk_similarity_search(document_id: int, query, top_k: int) -> list:
 
                 scores.append((similarity, chunk))
 
-            scores.sort(
-                key=lambda x: x[0],
-                reverse=True
-            )
+            scores.sort(key=lambda x: x[0], reverse=True)
 
-            chunks = scores[:top_k]
+            top_chunks = scores[:top_k]
 
-            return [chunk.model_dump() for _, chunk in chunks]
+            return [chunk.model_dump() for _, chunk in top_chunks]

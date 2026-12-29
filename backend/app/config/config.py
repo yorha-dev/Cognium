@@ -1,21 +1,20 @@
+import contextlib
 import json
 import os
 import tempfile
 from copy import deepcopy
 from platform import system
+from typing import Any
 
 from dotenv import load_dotenv
 
-ROOT = os.path.abspath(os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    '..', '..', '..'
-))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
-load_dotenv(os.path.join(ROOT, '.env'))
+load_dotenv(os.path.join(ROOT, ".env"))
 
-CONSTRAINT = ('1', 'y', 'yes', 'true')
+CONSTRAINT = ("1", "y", "yes", "true")
 
-PLATFORM_SLASH = '\\' if system().lower() == 'windows' else '/'
+PLATFORM_SLASH = "\\" if system().lower() == "windows" else "/"
 
 
 def _resolve_data_path(value: str | None) -> str | None:
@@ -28,29 +27,25 @@ def _resolve_data_path(value: str | None) -> str | None:
     return value
 
 
-PATH = (
-    _resolve_data_path(os.getenv('DATA_PATH')),
-    os.path.join(ROOT, 'DATA')
-)
+PATH = (_resolve_data_path(os.getenv("DATA_PATH")), os.path.join(ROOT, "DATA"))
 
 DEFAULT_CONFIG = {
-    'sys_prt': (
-        'You are an Artificial inteligence assistant built to answer '
-        'in the question`s language.'
+    "sys_prt": (
+        "You are an Artificial inteligence assistant built to answer in the question`s language."
     ),
-    'llm_model': '',
-    'embedding_model': '',
-    'diffusion_model': '',
-    'temp': 0.8,
-    'max_tokens': -1,
-    'top_k': 40,
-    'top_p': 0.95,
-    'min_p': 0.05,
-    'stt_model': '',
-    'tts_model': '',
-    'voice': '',
-    'tts_speed': 1.0,
-    'tts_provider': 'kitten'
+    "llm_model": "",
+    "embedding_model": "",
+    "diffusion_model": "",
+    "temp": 0.8,
+    "max_tokens": -1,
+    "top_k": 40,
+    "top_p": 0.95,
+    "min_p": 0.05,
+    "stt_model": "",
+    "tts_model": "",
+    "voice": "",
+    "tts_speed": 1.0,
+    "tts_provider": "kitten",
 }
 
 
@@ -59,11 +54,11 @@ def get_data_path() -> str:
 
 
 def get_config_dir() -> str:
-    return os.path.join(get_data_path(), 'Config')
+    return os.path.join(get_data_path(), "Config")
 
 
 def get_config_path() -> str:
-    return os.path.join(get_config_dir(), 'config.json')
+    return os.path.join(get_config_dir(), "config.json")
 
 
 def write_cfg_file(config: dict) -> None:
@@ -71,22 +66,16 @@ def write_cfg_file(config: dict) -> None:
     cfg_dir = get_config_dir()
     os.makedirs(cfg_dir, exist_ok=True)
 
-    fd, temp_path = tempfile.mkstemp(
-        dir=cfg_dir,
-        prefix='.config.',
-        suffix='.tmp'
-    )
+    fd, temp_path = tempfile.mkstemp(dir=cfg_dir, prefix=".config.", suffix=".tmp")
 
     try:
-        with os.fdopen(fd, 'w', encoding='UTF-8') as cfg_file:
+        with os.fdopen(fd, "w", encoding="UTF-8") as cfg_file:
             json.dump(config, cfg_file)
 
         os.replace(temp_path, get_config_path())
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(temp_path)
-        except OSError:
-            pass
 
         raise
 
@@ -103,18 +92,20 @@ def check_cfg_file() -> dict:
         return config
 
     try:
-        with open(cfg_path, encoding='UTF-8') as cfg_file:
+        with open(cfg_path, encoding="UTF-8") as cfg_file:
             content = cfg_file.read().strip()
-            config = json.loads(content) if content else None
+            parsed_config: Any = json.loads(content) if content else None
+
+        config = parsed_config
 
         if not isinstance(config, dict):
-            raise ValueError('config.json must contain a JSON object')
+            raise ValueError("config.json must contain a JSON object")
 
         return config
     except (OSError, ValueError, json.JSONDecodeError):
         # Preserve the invalid file for debugging and restore a usable config.
         try:
-            backup_path = cfg_path + '.invalid'
+            backup_path = cfg_path + ".invalid"
             if os.path.exists(cfg_path):
                 os.replace(cfg_path, backup_path)
         except OSError:
@@ -125,13 +116,10 @@ def check_cfg_file() -> dict:
         return config
 
 
-MODELS_PATH = os.path.join(
-    get_data_path(),
-    'Models'
-)
+MODELS_PATH = os.path.join(get_data_path(), "Models")
 
 try:
-    EMBEDDING_DIM = int(os.getenv('EMBEDDING_DIM', '1024'))
+    EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "1024"))
     if EMBEDDING_DIM <= 0:
         raise ValueError
 except ValueError:
@@ -139,12 +127,12 @@ except ValueError:
 
 
 class DbConfig:
-    DB_HOST = os.getenv('DB_HOST', 'localhost') or 'localhost'
-    DB_PORT = os.getenv('DB_PORT', '5432') or '5432'
+    DB_HOST = os.getenv("DB_HOST", "localhost") or "localhost"
+    DB_PORT = os.getenv("DB_PORT", "5432") or "5432"
 
-    DB_NAME = os.getenv('DB_NAME', 'chat') or 'chat'
-    DB_USER = os.getenv('DB_USER', 'user') or 'user'
-    DB_PASSWORD = os.getenv('DB_PASSWORD', 'password') or 'password'
+    DB_NAME = os.getenv("DB_NAME", "chat") or "chat"
+    DB_USER = os.getenv("DB_USER", "user") or "user"
+    DB_PASSWORD = os.getenv("DB_PASSWORD", "password") or "password"
 
-    DB_PERSISTENT = os.getenv('DB_PERSISTENT', default="true") or "true"
-    DB_ECHO = os.getenv('DB_ECHO', default="false") or "false"
+    DB_PERSISTENT = os.getenv("DB_PERSISTENT", default="true") or "true"
+    DB_ECHO = os.getenv("DB_ECHO", default="false") or "false"

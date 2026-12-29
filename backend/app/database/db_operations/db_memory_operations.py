@@ -16,7 +16,7 @@ def create_memory(used_model: str, content: str, embedding: list[float]) -> Memo
         modified_at=datetime.datetime.now(datetime.UTC),
         used_model=used_model,
         content=content,
-        embedding=embedding
+        embedding=embedding,
     )
 
     with Session(get_engine()) as session:
@@ -34,7 +34,7 @@ def create_memory(used_model: str, content: str, embedding: list[float]) -> Memo
                 detail=str(e),
                 description="Failed to save memory.",
                 source="create_memory",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -44,11 +44,11 @@ def create_memory(used_model: str, content: str, embedding: list[float]) -> Memo
         return mem if mem.id else None
 
 
-def update_memory(mem_id: int, content: str, embedding: list[float], used_model: str) -> Memory:
+def update_memory(
+    mem_id: int, content: str, embedding: list[float], used_model: str
+) -> Memory | None:
     with Session(get_engine()) as session:
-        mem = session.exec(select(Memory).where(
-            Memory.id == mem_id
-        )).one_or_none()
+        mem: Memory | None = session.exec(select(Memory).where(Memory.id == mem_id)).one_or_none()
 
         if mem is None:
             return None
@@ -72,7 +72,7 @@ def update_memory(mem_id: int, content: str, embedding: list[float], used_model:
                 detail=str(e),
                 description="Failed to update memory.",
                 source="update_memory",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -84,9 +84,7 @@ def update_memory(mem_id: int, content: str, embedding: list[float], used_model:
 
 def delete_memory(mem_id: int) -> bool:
     with Session(get_engine()) as session:
-        mem = session.exec(select(Memory).where(
-            Memory.id == mem_id
-        )).one_or_none()
+        mem = session.exec(select(Memory).where(Memory.id == mem_id)).one_or_none()
 
         if mem is None:
             return False
@@ -105,7 +103,7 @@ def delete_memory(mem_id: int) -> bool:
                 detail=str(e),
                 description="Failed to delete memory",
                 source="delete_memory",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -113,40 +111,42 @@ def delete_memory(mem_id: int) -> bool:
         return bool(session.get(Memory, mem.id) is None)
 
 
-def search_memory(query, top_k: int) -> list[Memory]:
+def search_memory(query: list[float], top_k: int) -> list[Memory]:
     with Session(get_engine()) as session:
-        persistent = (
-            DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
-        )
+        persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
 
         if persistent:
-            memories = session.exec(select(Memory).order_by(
-                # Common use is Memory.embedding.cosine_distance(...)
-                # Used an alternative to avoid error lint on IDE
-                Memory.__table__.columns.embedding.cosine_distance(query)).limit(top_k)
+            top_memories = session.exec(
+                select(Memory)
+                .order_by(
+                    # Common use is Memory.embedding.cosine_distance(...)
+                    # Used an alternative to avoid error lint on IDE
+                    Memory.__table__.columns.embedding.cosine_distance(query)  # type: ignore[attr-defined]
+                )
+                .limit(top_k)
             ).all()
 
-            return memories
+            return list(top_memories)
 
         all_memories = session.exec(select(Memory)).all()
 
-        scores = []
+        scores: list[tuple[float, Memory]] = []
 
         for memory in all_memories:
             a = np.asarray(memory.embedding)
             b = np.asarray(query)
 
-            similarity = np.dot(a, b) / (
-                np.linalg.norm(a) * np.linalg.norm(b)
-            )
+            norm = np.linalg.norm(a) * np.linalg.norm(b)
+
+            if norm == 0:
+                continue
+
+            similarity = float(np.dot(a, b) / norm)
 
             scores.append((similarity, memory))
 
-        scores.sort(
-            key=lambda x: x[0],
-            reverse=True
-        )
+        scores.sort(key=lambda x: x[0], reverse=True)
 
-        memories = scores[:top_k]
+        ranked_memories = scores[:top_k]
 
-        return [memory for _, memory in memories]
+        return [memory for _, memory in ranked_memories]

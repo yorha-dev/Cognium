@@ -8,19 +8,14 @@ from database.db_conn import get_engine
 from database.db_schema import Attachment, Document
 
 
-def create_document(
-    name: str,
-    size: int,
-    uri: str,
-    doc_hash: str | None = None
-) -> Document | None:
+def create_document(name: str, size: int, uri: str, doc_hash: str | None = None) -> Document | None:
     doc = Document(
         id=None,
         hash=doc_hash,
         name=name,
         size=size,
         uri=uri,
-        timestamp=datetime.datetime.now(datetime.UTC)
+        timestamp=datetime.datetime.now(datetime.UTC),
     )
 
     with Session(get_engine()) as session:
@@ -38,7 +33,7 @@ def create_document(
                 detail=str(e),
                 description=f"Failed to save document {name}",
                 source="create_document",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -50,9 +45,9 @@ def create_document(
 
 def update_document(file_name: str, new_data: str) -> Document | None:
     with Session(get_engine()) as session:
-        result = session.exec(select(Document).where(
-            Document.name == file_name
-        )).one_or_none()
+        result: Document | None = session.exec(
+            select(Document).where(Document.name == file_name)
+        ).one_or_none()
 
         if result is None:
             return None
@@ -73,7 +68,7 @@ def update_document(file_name: str, new_data: str) -> Document | None:
                 detail=str(e),
                 description="Failed to update document",
                 source="update_document",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -86,18 +81,12 @@ def update_document(file_name: str, new_data: str) -> Document | None:
 def delete_document(data) -> bool:
     doc = None
     with Session(get_engine()) as session:
-        if data.get('id', None):
-            doc = session.exec(select(Document).where(
-                Document.id == data['id']
-            )).one_or_none()
-        elif data.get('hash', None):
-            doc = session.exec(select(Document).where(
-                Document.hash == data['hash']
-            )).one_or_none()
-        elif data.get('name', None):
-            doc = session.exec(select(Document).where(
-                Document.name == data['name']
-            )).one_or_none()
+        if data.get("id", None):
+            doc = session.exec(select(Document).where(Document.id == data["id"])).one_or_none()
+        elif data.get("hash", None):
+            doc = session.exec(select(Document).where(Document.hash == data["hash"])).one_or_none()
+        elif data.get("name", None):
+            doc = session.exec(select(Document).where(Document.name == data["name"])).one_or_none()
 
         if doc is None:
             return False
@@ -117,7 +106,7 @@ def delete_document(data) -> bool:
                 detail=str(e),
                 description=f"Failed to delete document {data}",
                 source="delete_document",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -129,31 +118,25 @@ def get_documents() -> list[Document]:
     with Session(get_engine()) as session:
         documents = session.exec(select(Document)).all()
 
-        return documents
+        return list(documents)
 
 
 def get_document_by_name(name: str) -> Document | None:
     with Session(get_engine()) as session:
-        result = session.exec(select(Document).where(
-            Document.name == name
-        )).one_or_none()
+        result = session.exec(select(Document).where(Document.name == name)).one_or_none()
 
         return result if result else None
 
 
 def get_document_by_hash(doc_hash: str) -> Document | None:
     with Session(get_engine()) as session:
-        result = session.exec(select(Document).where(
-            Document.hash == doc_hash
-        )).one_or_none()
+        result = session.exec(select(Document).where(Document.hash == doc_hash)).one_or_none()
 
         return result if result else None
 
 
 def get_documents_by_msg_id(msg_id: int) -> list[Document]:
     with Session(get_engine()) as session:
-        atts = session.exec(select(Attachment).where(
-            Attachment.message_id == msg_id
-        )).all()
+        atts = session.exec(select(Attachment).where(Attachment.message_id == msg_id)).all()
 
         return [att.document for att in atts]

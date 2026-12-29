@@ -23,9 +23,43 @@ class AgentMemory:
         if from_cfg_file.get('embedding_model'):
             self._emb_model_name = from_cfg_file['embedding_model']
         else:
-            self._emb_model_name = path.dirname(
-                AIRegistry().get('llamacpp').instance().get_model_path()
-            ).split(PLATFORM_SLASH)[-1]
+            # The text model is loaded lazily. Resolve this fallback only
+            # when an embedding is actually requested.
+            llamacpp = AIRegistry().get('llamacpp')
+            model_path = (
+                llamacpp.get_model_path()
+                if llamacpp is not None
+                else None
+            )
+
+            if model_path:
+                self._emb_model_name = path.dirname(model_path).split(
+                    PLATFORM_SLASH
+                )[-1]
+
+    def _resolve_embedding_model(self) -> str:
+        if not self._embedder:
+            raise RuntimeError("Embedding provider is not registered")
+
+        if not self._emb_model_name:
+            llamacpp = AIRegistry().get('llamacpp')
+            model_path = (
+                llamacpp.get_model_path()
+                if llamacpp is not None
+                else None
+            )
+
+            if not model_path:
+                raise RuntimeError(
+                    "embedding_model is not configured and no text model "
+                    "is loaded"
+                )
+
+            self._emb_model_name = path.dirname(model_path).split(
+                PLATFORM_SLASH
+            )[-1]
+
+        return self._emb_model_name
 
     def decide_to_memorize(self, messages: list[dict], model_name: str, **cfg) -> None:
         if not messages:
@@ -80,10 +114,17 @@ class AgentMemory:
 
         resp_obj = json.loads(response.content['content'])
 
-        if resp_obj.get('memo') is not None:
-            used_model = self._emb_model_name
+        if not isinstance(resp_obj, dict):
+            raise ValueError("Memory decision must be a JSON object")
 
-            embed_query = self._embedder.generate(used_model, text=resp_obj['memo'])
+        if resp_obj.get('memo') is not None:
+            used_model = self._resolve_embedding_model()
+            memo = resp_obj['memo']
+
+            if not isinstance(memo, str) or not memo.strip():
+                raise ValueError("Memory memo must be a non-empty string")
+
+            embed_query = self._embedder.generate(used_model, text=memo)
 
             # Search for similar memories
             mem_result = db.search_memory(embed_query, top_k=5)
@@ -91,40 +132,67 @@ class AgentMemory:
             if mem_result:
                 # Use LLM to compare memories and see if memory will be created, updated or ignored
                 decision = self.compare_memories(
-                    resp_obj['memo'],
+                    memo,
                     mem_result,
                     model_name,
                     **cfg
                 )
 
                 json_obj = json.loads(decision)
+
+                if not isinstance(json_obj, dict):
+                    raise ValueError("Memory comparison must be a JSON object")
+
                 action = json_obj.get('action')
                 content = json_obj.get('content')
 
+                if not isinstance(action, str):
+                    raise ValueError("Memory comparison action is required")
+
+                action = action.strip().lower()
+
                 # Ignore possible memory
-                if action.lower() == 'ignore':
+                if action == 'ignore':
                     return
 
+                if not isinstance(content, list):
+                    raise ValueError("Memory comparison content must be a list")
+
                 # Update an existing conflitant memory
-                if action.lower() == 'update':
+                if action == 'update':
                     for m in content:
+                        if not isinstance(m, dict):
+                            raise ValueError("Invalid memory update")
+
+                        mem_id = m.get('mem_id')
+                        new_content = m.get('new_content')
+
+                        if mem_id is None or not isinstance(new_content, str):
+                            raise ValueError("Invalid memory update")
+
                         embedding = self._embedder.generate(
                             used_model,
-                            text=m['new_content']
+                            text=new_content
                         )
 
                         modded = db.update_memory(
-                            mem_id=m['mem_id'],
-                            content=m['new_content'],
+                            mem_id=mem_id,
+                            content=new_content,
                             embedding=embedding,
                             used_model=used_model
                         )
 
+                        if modded is None:
+                            raise ValueError(f"Memory {mem_id} not found")
+
                         print(f'\n{GREEN}[MEMORY]{DEFAULT} MODIFIED: {modded}\n')
 
-                # Create a new bach of memories
-                if action.lower() == 'create':
+                # Create a new batch of memories
+                elif action == 'create':
                     for m in content:
+                        if not isinstance(m, str) or not m.strip():
+                            raise ValueError("Invalid memory content")
+
                         embedding = self._embedder.generate(
                             used_model,
                             text=m
@@ -136,14 +204,23 @@ class AgentMemory:
                             used_model=used_model
                         )
 
+                        if saved is None:
+                            raise ValueError("Failed to save memory")
+
                         print(f'\n{GREEN}[MEMORY]{DEFAULT} CREATED: {saved}\n')
+
+                else:
+                    raise ValueError(f"Unsupported memory action: {action}")
             else:
                 # Create a new memory if there is no saved memory
                 saved = db.create_memory(
-                    content=resp_obj['memo'],
+                    content=memo,
                     embedding=embed_query,
                     used_model=used_model
                 )
+
+                if saved is None:
+                    raise ValueError("Failed to save memory")
 
                 print(f'\n{GREEN}[MEMORY]{DEFAULT} CREATED: {saved}\n')
 
@@ -212,7 +289,11 @@ class AgentMemory:
         return decision.content['content']
 
     def memory_retrieval(self, query: str):
-        embed_query = self._embedder.generate(self._emb_model_name, text=query)
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("Memory retrieval query must be a non-empty string")
+
+        used_model = self._resolve_embedding_model()
+        embed_query = self._embedder.generate(used_model, text=query)
 
         # Retrieve memories from db
         memories = db.search_memory(embed_query, top_k=5)

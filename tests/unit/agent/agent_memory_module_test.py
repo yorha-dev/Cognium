@@ -66,7 +66,7 @@ class TestAgentMemoryInitialization:
 
     def test_falls_back_to_llamacpp_model_directory(self, provider, embedder):
         llamacpp = MagicMock()
-        llamacpp.instance.return_value.get_model_path.return_value = (
+        llamacpp.get_model_path.return_value = (
             "/models/embedding-model/model.gguf"
         )
 

@@ -426,7 +426,7 @@ class TestAgentExecutorExecTool:
 
         result = executor.exec_tool("unknown_tool")
 
-        assert result is None
+        assert json.loads(result)["content"] == "Tool not found"
 
     def test_execute_mcp_tool(
         self,

@@ -29,27 +29,37 @@ class AgentResponse:
 
 
 class DecissorResponse:
-    _tool_name = ''
-    _parameters = {}
-
     def __init__(self, content: str):
+        self._tool_name = ''
+        self._parameters = {}
+
         try:
             obj = json.loads(content)
-
-            if obj.get('tool_name'):
-                self._tool_name = obj['tool_name']
-
-            if obj.get('parameters'):
-                self._parameters = obj['parameters']
-            elif obj.get('params'):
-                self._parameters = obj['params']
-            elif obj.get('tool_args'):
-                self._parameters = obj['tool_args']
-            elif obj.get('tool_input'):
-                self._parameters = obj['tool_input']
-
         except json.JSONDecodeError as err:
             raise err
+
+        if not isinstance(obj, dict):
+            raise ValueError("Agent decision must be a JSON object")
+
+        tool_name = obj.get('tool_name')
+
+        if tool_name is not None:
+            if not isinstance(tool_name, str):
+                raise ValueError("Agent decision tool_name must be a string")
+
+            self._tool_name = tool_name
+
+        for key in ('parameters', 'params', 'tool_args', 'tool_input'):
+            parameters = obj.get(key)
+
+            if parameters is not None:
+                if not isinstance(parameters, dict):
+                    raise ValueError(
+                        f"Agent decision {key} must be a JSON object"
+                    )
+
+                self._parameters = parameters
+                break
 
     @property
     def tool_name(self):
@@ -170,21 +180,53 @@ class AgentExcutor:
         return provider.generate(**cfg)
 
     def exec_tool(self, tool_name, **params):
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            return json.dumps({
+                'metadata': {},
+                'content': 'Error: invalid tool name.'
+            })
+
         for mcp in self.mcp_registry.providers:
-            if mcp.server_name in tool_name:
-                return asyncio.run(mcp.call_tool(tool_name, params))
+            prefix = f'{mcp.server_name}_'
+
+            if tool_name.startswith(prefix):
+                return asyncio.run(
+                    mcp.call_tool(tool_name, params)
+                )
 
         tool = self.tools.get(tool_name)
+
         if isinstance(tool, str):
-            return None
+            return json.dumps({
+                'metadata': {},
+                'content': tool
+            })
 
         return tool.exec(**params)
+
+    @staticmethod
+    def _tool_response_content(tool_response):
+        if isinstance(tool_response, dict):
+            response = tool_response
+        elif isinstance(tool_response, str):
+            try:
+                response = json.loads(tool_response)
+            except json.JSONDecodeError:
+                return tool_response
+        else:
+            raise ValueError("Tool response must be JSON or text")
+
+        if not isinstance(response, dict):
+            raise ValueError("Tool response JSON must be an object")
+
+        return response.get('content')
 
     def process(self, model_name: str, ctx, **cfg):
         att_names = []
 
         self.state.messages = ctx
         self.state.status = AgentStatus.RUNNING
+        self.state.iteration = 0
 
         try:
             self.memory.decide_to_memorize(self.state.messages, model_name, **cfg)
@@ -195,22 +237,34 @@ class AgentExcutor:
                 code="INFERENCE_ERROR",
                 detail=str(err),
                 description='An error has occurred on memory module.',
-                source="decide_to_memoryze",
+                source="decide_to_memorize",
                 traceback=traceback.format_exception(err)
             )
 
             print(f'\n\033[91m[MEMORY MODULE]\033[0m Error: {err}\n')
 
         while self.state.status == AgentStatus.RUNNING:
-            if self.state.iteration == MAX_REPETITIONS:
+            if self.state.iteration >= MAX_REPETITIONS:
                 self.state.status = AgentStatus.COMPLETED
                 break
 
             try:
                 decision = self.decide(model_name, **cfg)
-                print(f"\033[92m[AGENT]\033[0m {decision.content['content']}")
+                decision_content = (
+                    decision.content
+                    if hasattr(decision, 'content')
+                    else decision
+                )
 
-                py_obj = DecissorResponse(decision.content['content'])
+                if not isinstance(decision_content, dict):
+                    raise ValueError("Agent decision content must be an object")
+
+                print(
+                    f"\033[92m[AGENT]\033[0m "
+                    f"{decision_content.get('content')}"
+                )
+
+                py_obj = DecissorResponse(decision_content['content'])
 
                 if py_obj.tool_name in ('', 'answer'):
                     self.state.status = AgentStatus.COMPLETED
@@ -220,27 +274,32 @@ class AgentExcutor:
                     tool_name = py_obj.tool_name
                     tool_args = py_obj.parameters
 
-                    self.state.messages.append(decision.content)
+                    self.state.messages.append(decision_content)
 
                     # Execute pseudo-tools here
                     if tool_name == 'memory_retrieval':
-                        tool_response = self.memory.memory_retrieval(**tool_args)
+                        tool_response = self.memory.memory_retrieval(
+                            **tool_args
+                        )
                     else:
                         tool_response = self.exec_tool(
                             tool_name=tool_name,
                             **tool_args
                         )
 
-                    # Change JSON format to string
-                    tool_content = json.loads(tool_response).get('content')
+                    tool_content = self._tool_response_content(tool_response)
 
                     if tool_response:
-                        if tool_name == 'generate_image':
+                        if (
+                            tool_name == 'generate_image'
+                            and isinstance(tool_content, dict)
+                            and tool_content.get('image_name')
+                        ):
                             att_names.append({
                                 'name': tool_content['image_name']
                             })
 
-                        # Add tool response class to handle diferent templates
+                        # Add tool response class to handle different templates
                         self.state.messages.append({
                             'role': 'assistant',
                             'content': f'Tool response: {tool_content}'
@@ -248,14 +307,14 @@ class AgentExcutor:
 
             except Exception as err:
                 ErrorHandler().register(
-                category=ErrorCategory.INFERENCE,
-                severity=ErrorSeverity.ERROR,
-                code="GENERATION_ERROR",
-                detail=str(err),
-                description='An error has occurred on inference.',
-                source="agent",
-                traceback=traceback.format_exception(err)
-            )
+                    category=ErrorCategory.INFERENCE,
+                    severity=ErrorSeverity.ERROR,
+                    code="GENERATION_ERROR",
+                    detail=str(err),
+                    description='An error has occurred on inference.',
+                    source="agent",
+                    traceback=traceback.format_exception(err)
+                )
 
                 print(f'\n\033[91m[AGENT]\033[0m Error: {err}\n')
 
@@ -271,19 +330,35 @@ class AgentExcutor:
         if self.state.status in (AgentStatus.COMPLETED, AgentStatus.FAILED):
             self.state.iteration = 0
 
-            generator = self.answer(
-                self.provider,
-                model_name=model_name,
-                messages=self.state.messages,
-                **cfg
-            )
+            try:
+                generator = self.answer(
+                    self.provider,
+                    model_name=model_name,
+                    messages=self.state.messages,
+                    **cfg
+                )
 
-            for chunk in generator:
-                if chunk.metadata and chunk.metadata.get('finish_reason') == 'stop':
-                    return
+                for chunk in generator:
+                    if chunk.content:
+                        yield AgentResponse(
+                            content=chunk.content,
+                            attachments=list(att_names)
+                        )
 
-                if chunk.content:
-                    yield AgentResponse(
-                        content=chunk.content,
-                        attachments=att_names
-                    )
+                    if (
+                        chunk.metadata
+                        and chunk.metadata.get('finish_reason') == 'stop'
+                    ):
+                        return
+            except Exception as err:
+                ErrorHandler().register(
+                    category=ErrorCategory.INFERENCE,
+                    severity=ErrorSeverity.ERROR,
+                    code="GENERATION_ERROR",
+                    detail=str(err),
+                    description='An error has occurred on final answer generation.',
+                    source="agent",
+                    traceback=traceback.format_exception(err)
+                )
+
+                self.state.status = AgentStatus.FAILED

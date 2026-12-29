@@ -1,5 +1,6 @@
 import io
 import re
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from os import makedirs, path
@@ -29,11 +30,11 @@ def markdown_to_tts(text: str) -> str:
     text = re.sub(r"_(.*?)_", r"\1", text)
     text = re.sub(r"~~(.*?)~~", r"\1", text)
 
+    # Images: ![alt](url) -> alt (before links)
+    text = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", text)
+
     # Links: [texto](url) -> texto
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-
-    # Images: ![alt](url) -> alt
-    text = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", text)
 
     # Unordered lists
     text = re.sub(r"^\s*[-*+]\s+", "", text, flags=re.MULTILINE)
@@ -104,8 +105,33 @@ class TTSRegistry:
 
 class KittenttsProvider(TTSProvider):
     _instance = None
-    _model = None
+    _models = {}
     _cache_path = ''
+
+    def _get_lock(self) -> threading.RLock:
+        lock = getattr(self, '_lock', None)
+
+        if lock is None:
+            lock = threading.RLock()
+            self._lock = lock
+
+        return lock
+
+    def _get_or_create_model(self, model_name: str | None):
+        if model_name not in self.models:
+            model_name = self.models[1]
+
+        with self._get_lock():
+            model = self._models.get(model_name)
+
+            if model is None:
+                model = KittenTTS(
+                    f"KittenML/{model_name}",
+                    cache_dir=self._cache_path
+                )
+                self._models[model_name] = model
+
+        return model
 
     def __new__(cls):
         cls._cache_path = path.join(
@@ -135,25 +161,32 @@ class KittenttsProvider(TTSProvider):
         ]
 
     def get_voices(self, model_name: str):
-        if self._model is None:
-            self._model = KittenTTS(
-                f"KittenML/{model_name if model_name not in ('', None) else self.models[1]}",
-                cache_dir=self._cache_path
-            )
+        model = self._get_or_create_model(model_name)
 
-        return self._model.available_voices
+        return model.available_voices
 
     def synthesize(self, **kwargs) -> TTSResponse:
         t_init = perf_counter()
-        model = KittenTTS(
-            f"KittenML/{kwargs.get('tts_model', self.models[0])}",
-            cache_dir=self._cache_path
-        )
+        model = self._get_or_create_model(kwargs.get('tts_model'))
+        text = kwargs.get('text')
+
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Text must be a non-empty string")
+
+        try:
+            speed = float(kwargs.get('speed', 1.0))
+        except (TypeError, ValueError):
+            speed = 1.0
+
+        if not 0.5 <= speed <= 2.0:
+            speed = 1.0
+
+        voice = kwargs.get('voice') or 'Rosie'
 
         audio_pcm = model.generate(
-            kwargs.get('text', ''),
-            voice=kwargs.get('voice', 'Rosie'),
-            speed=kwargs.get('speed', 1.0),
+            text,
+            voice=voice,
+            speed=speed,
             clean_text=True
         )
 

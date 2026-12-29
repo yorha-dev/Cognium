@@ -31,7 +31,14 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse, Response
-from providers import LlamacppProvider, MCPClientRegistry, STTRegistry, TTSRegistry, markdown_to_tts
+from providers import (
+    LlamacppProvider,
+    MCPClientRegistry,
+    STTRegistry,
+    TTSProvider,
+    TTSRegistry,
+    markdown_to_tts,
+)
 from security import validate_websocket_origin
 from websocket_manager import websocket_manager
 

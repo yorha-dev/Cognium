@@ -1,6 +1,17 @@
 import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+class WebSocketAttachment(BaseModel):
+    name: str
+
+
+class WSChatRequest(BaseModel):
+    model: str | None = None
+    chat_id: int | None = None
+    content: str
+    attachments: list[WebSocketAttachment] = Field(default_factory=list)
 
 
 class ChatRequest(BaseModel):

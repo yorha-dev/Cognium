@@ -4,9 +4,9 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 import traceback
-from threading import Thread
 
 import database as db
 from agent import AgentExcutor
@@ -31,6 +31,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse, Response
+from pydantic import ValidationError
 from providers import (
     LlamacppProvider,
     MCPClientRegistry,
@@ -43,7 +44,13 @@ from providers import (
 from security import validate_websocket_origin
 from websocket_manager import websocket_manager
 
-from .api_schema import ConfigRequest, MCPConfigRequest, MsgModelRequest, TTSRequest
+from .api_schema import (
+    ConfigRequest,
+    MCPConfigRequest,
+    MsgModelRequest,
+    TTSRequest,
+    WSChatRequest,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +216,20 @@ def _validate_server_definition(server_def: dict) -> str:
     return server_name
 
 
+def _generation_metrics(tokens: int, elapsed: float) -> dict:
+    safe_elapsed = max(elapsed, 1e-6)
+
+    return {
+        'generated': tokens,
+        'time': round(safe_elapsed, 2),
+        'tps': round(tokens / safe_elapsed, 2)
+    }
+
+
+def _approx_tokens(text: str) -> int:
+    return max(1, len(text.split()))
+
+
 @router.get("/health")
 async def health():
     return {"detail": "System is healthy"}
@@ -223,6 +244,17 @@ async def websocket(ws: WebSocket):
 
     queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
+    cancel_generation = threading.Event()
+
+    def enqueue(value):
+        try:
+            asyncio.run_coroutine_threadsafe(
+                queue.put(value),
+                loop
+            )
+        except RuntimeError:
+            # The event loop is already shutting down.
+            pass
 
     def producer(context):
         try:
@@ -235,172 +267,235 @@ async def websocket(ws: WebSocket):
             )
 
             for chunk in stream:
-                asyncio.run_coroutine_threadsafe(
-                    queue.put(chunk),
-                    loop
-                )
+                if cancel_generation.is_set():
+                    break
 
-            asyncio.run_coroutine_threadsafe(
-                queue.put(None),
-                loop
-            )
+                enqueue(chunk)
+
+            enqueue(None)
         except Exception as err:
             ErrorHandler().register(
-                category= ErrorCategory.INFERENCE,
+                category=ErrorCategory.INFERENCE,
                 severity=ErrorSeverity.ERROR,
                 code="CHAT_PROCESSING_ERROR",
                 detail=str(err),
-                description="An error has ocurred during text generation.",
+                description="An error has occurred during text generation.",
                 source="producer",
                 traceback=traceback.format_exc()
             )
 
-            asyncio.run_coroutine_threadsafe(
-                queue.put(None),
-                loop
-            )
+            enqueue(None)
 
     try:
         while True:
             request = await ws.receive_json()
 
-            if isinstance(request, dict):
-                chat = db.get_chat(request['chat_id'])
+            try:
+                request = WSChatRequest.model_validate(request)
+            except ValidationError:
+                await ws.close(code=status.WS_1003_UNSUPPORTED_DATA)
+                return
+
+            while not queue.empty():
+                queue.get_nowait()
+
+            cancel_generation.clear()
+            attachments = [
+                attachment.model_dump()
+                for attachment in request.attachments
+            ]
+
+            chat = await asyncio.to_thread(
+                db.get_chat,
+                request.chat_id or 0
+            )
+
+            if chat is None:
+                chat = await asyncio.to_thread(
+                    db.add_chat,
+                    request.content
+                )
+
                 if chat is None:
-                    chat = db.add_chat(title=request['content'])
-                    await websocket_manager.send_json(
-                        ws, {
-                            "type": "content",
-                            "content": {
-                                'chat_id': 0,
-                                'new_id': chat.id
-                            }
-                        }
-                    )
-
-                db.add_message(
-                    chat_id=chat.id,
-                    role='user',
-                    content=request['content'],
-                    attachments=request['attachments']
-                )
-
-                cfg = check_cfg_file()
-
-                context = [{
-                    'role': 'system',
-                    'content': cfg['sys_prt']
-                }]
-
-                msgs = db.get_messages(chat.id)
-
-                if msgs is not None and len(msgs) > 0:
-                    for m in msgs:
-                        context.append({
-                            'role': m['role'],
-                            'content': m['content'],
-                            'attachments': [att['name'] for att in m['attachments']]
-                        })
-
-                Thread(
-                    target=producer,
-                    args=(context,)
-                ).start()
-
-                msg = db.add_message(
-                    chat_id=chat.id,
-                    role='assistant',
-                    content='',
-                    attachments=[]
-                )
-
-                if msg is not None:
-                    await websocket_manager.send_json(ws, {
-                        'type': "content",
-                        'content': msg.model_dump()
-                    })
-                else:
-                    ErrorHandler().register(
-                        category=ErrorCategory.DATABASE,
-                        severity=ErrorSeverity.WARNING,
-                        code="CREATE_MESSAGE_ERROR",
-                        detail=f"Unable to create message on chat {chat.id}",
-                        description=f"Unable to create message on chat {chat.id}",
-                        source="database",
-                        traceback=traceback.format_exc()
-                    )
-                    continue
-
-                resp = ''
-                atts = []
-                token = 0
-                start = time.perf_counter()
-
-                while True:
-                    piece = await queue.get()
-
-                    if piece is None:
-                        break
-
-                    if piece.content:
-                        if len(atts) == 0 and len(piece.attachments) > 0:
-                            atts.extend(piece.attachments)
-
-                        resp += piece.content
-                        token += len(LlamacppProvider().tokenize(piece.content))
-                        delta = time.perf_counter() - start
-
-                        await websocket_manager.send_json(
-                            ws, {
-                                "type": "content",
-                                "content": {
-                                    'id': msg.id,
-                                    'chat_id': chat.id,
-                                    'role': 'assistant',
-                                    'status': 'generating',
-                                    'content': piece.content,
-                                    'attachments': piece.attachments,
-                                    'metrics': {
-                                        'generated': token,
-                                        'time': round(delta, 2),
-                                        'tps': round(token / delta, 2)
-                                    }
-                                }
-                            }
-                        )
-
-                elapsed = time.perf_counter() - start
-                tokens = len(LlamacppProvider().tokenize(resp))
-
-                db.update_message(
-                    chat_id=chat.id,
-                    msg_id=msg.id,
-                    role='assistant',
-                    content=resp,
-                    attachments=atts
-                )
+                    raise RuntimeError("Failed to create chat")
 
                 await websocket_manager.send_json(
                     ws, {
                         "type": "content",
                         "content": {
-                            'id': msg.id,
-                            'chat_id': chat.id,
-                            'role': 'assistant',
-                            'status': 'completed',
-                            'metrics': {
-                                'generated': tokens,
-                                'time': round(elapsed, 2),
-                                'tps': round(tokens / elapsed, 2)
-                            }
+                            'chat_id': 0,
+                            'new_id': chat.id
                         }
                     }
                 )
 
+            user_message = await asyncio.to_thread(
+                db.add_message,
+                chat.id,
+                'user',
+                request.content,
+                attachments
+            )
+
+            if user_message is None:
+                raise RuntimeError("Failed to save user message")
+
+            cfg = await asyncio.to_thread(check_cfg_file)
+
+            context = [{
+                'role': 'system',
+                'content': cfg.get('sys_prt', '')
+            }]
+
+            msgs = await asyncio.to_thread(
+                db.get_messages,
+                chat.id
+            )
+
+            for message in msgs or []:
+                context.append({
+                    'role': message['role'],
+                    'content': message['content'],
+                    'attachments': [
+                        attachment['name']
+                        for attachment in message.get('attachments') or []
+                    ]
+                })
+
+            msg = await asyncio.to_thread(
+                db.add_message,
+                chat.id,
+                'assistant',
+                '',
+                []
+            )
+
+            if msg is None:
+                ErrorHandler().register(
+                    category=ErrorCategory.DATABASE,
+                    severity=ErrorSeverity.ERROR,
+                    code="CREATE_MESSAGE_ERROR",
+                    detail=f"Unable to create message on chat {chat.id}",
+                    description="Unable to create assistant message.",
+                    source="database",
+                    traceback=traceback.format_exc()
+                )
+                continue
+
+            await websocket_manager.send_json(ws, {
+                'type': "content",
+                'content': msg.model_dump()
+            })
+
+            worker = threading.Thread(
+                target=producer,
+                args=(context,),
+                daemon=True
+            )
+            worker.start()
+
+            resp = ''
+            atts = []
+            token = 0
+            start = time.perf_counter()
+
+            while True:
+                piece = await queue.get()
+
+                if piece is None:
+                    break
+
+                if piece.content:
+                    if not atts and piece.attachments:
+                        atts.extend(piece.attachments)
+
+                    resp += piece.content
+                    token += _approx_tokens(piece.content)
+                    delta = time.perf_counter() - start
+
+                    sent = await websocket_manager.send_json(
+                        ws, {
+                            "type": "content",
+                            "content": {
+                                'id': msg.id,
+                                'chat_id': chat.id,
+                                'role': 'assistant',
+                                'status': 'generating',
+                                'content': piece.content,
+                                'attachments': piece.attachments,
+                                'metrics': _generation_metrics(
+                                    token,
+                                    delta
+                                )
+                            }
+                        }
+                    )
+
+                    if not sent:
+                        cancel_generation.set()
+                        break
+
+            elapsed = time.perf_counter() - start
+
+            try:
+                tokens = len(
+                    LlamacppProvider().tokenize(resp)
+                )
+            except Exception:
+                tokens = token
+
+            updated_message = await asyncio.to_thread(
+                db.update_message,
+                chat.id,
+                msg.id,
+                'assistant',
+                resp,
+                atts
+            )
+
+            if updated_message is None:
+                ErrorHandler().register(
+                    category=ErrorCategory.DATABASE,
+                    severity=ErrorSeverity.ERROR,
+                    code="UPDATE_MESSAGE_ERROR",
+                    detail=f"Unable to update message {msg.id}",
+                    description="Failed to save generated assistant message.",
+                    source="database",
+                    traceback=traceback.format_exc()
+                )
+
+            await websocket_manager.send_json(
+                ws, {
+                    "type": "content",
+                    "content": {
+                        'id': msg.id,
+                        'chat_id': chat.id,
+                        'role': 'assistant',
+                        'status': 'completed',
+                        'metrics': _generation_metrics(
+                            tokens,
+                            elapsed
+                        )
+                    }
+                }
+            )
+
     except WebSocketDisconnect:
         pass
 
+    except Exception as err:
+        ErrorHandler().register(
+            category=ErrorCategory.INTERNAL,
+            severity=ErrorSeverity.ERROR,
+            code="WEBSOCKET_ERROR",
+            detail=str(err),
+            description="An error has occurred while handling the WebSocket.",
+            source="websocket",
+            traceback=traceback.format_exc()
+        )
+
     finally:
+        cancel_generation.set()
         websocket_manager.disconnect(ws)
 
 @router.get("/uploads/{file_name}")

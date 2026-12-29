@@ -15,7 +15,7 @@ def create_document(name: str, size: int, uri: str, doc_hash: str | None = None)
         name=name,
         size=size,
         uri=uri,
-        timestamp=datetime.datetime.now(datetime.UTC),
+        timestamp=datetime.datetime.now(datetime.UTC).isoformat()
     )
 
     with Session(get_engine()) as session:

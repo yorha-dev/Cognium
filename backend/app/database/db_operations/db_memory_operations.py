@@ -12,8 +12,8 @@ from database.db_schema import Memory
 
 def create_memory(used_model: str, content: str, embedding: list[float]) -> Memory | None:
     mem = Memory(
-        created_at=datetime.datetime.now(datetime.UTC),
-        modified_at=datetime.datetime.now(datetime.UTC),
+        created_at=datetime.datetime.now(datetime.UTC).isoformat(),
+        modified_at=datetime.datetime.now(datetime.UTC).isoformat(),
         used_model=used_model,
         content=content,
         embedding=embedding,
@@ -56,7 +56,7 @@ def update_memory(
         mem.content = content
         mem.embedding = embedding
         mem.used_model = used_model
-        mem.modified_at = datetime.datetime.now(datetime.UTC)
+        mem.modified_at = datetime.datetime.now(datetime.UTC).isoformat()
 
         session.add(mem)
 

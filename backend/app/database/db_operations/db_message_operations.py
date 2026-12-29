@@ -17,7 +17,7 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
         id=None,
         role=role,
         content=content,
-        timestamp=datetime.datetime.now(datetime.UTC),
+        timestamp=datetime.datetime.now(datetime.UTC).isoformat(),
         chat_id=chat_id,
     )
 
@@ -92,7 +92,7 @@ def update_message(
         msg.role = role
         msg.content = content
 
-        msg.timestamp = datetime.datetime.now(datetime.UTC)
+        msg.timestamp = datetime.datetime.now(datetime.UTC).isoformat()
 
         if attachments is not None:
             session.exec(

@@ -10,7 +10,7 @@ from sqlmodel import Field, Relationship, SQLModel
 class Chat(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     title: str | None
-    timestamp: datetime.datetime | None
+    timestamp: str | None
 
     messages: list["Message"] = Relationship(back_populates="chat", cascade_delete=True)
 
@@ -19,7 +19,7 @@ class Message(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     role: str
     content: str
-    timestamp: datetime.datetime | None
+    timestamp: str | None
 
     attachments: list["Attachment"] = Relationship(back_populates="message", cascade_delete=True)
 
@@ -34,7 +34,7 @@ class Document(SQLModel, table=True):
     name: str = Field(unique=True)
     size: int
     uri: str = Field(unique=True)
-    timestamp: datetime.datetime | None
+    timestamp: str | None
 
     chunks: list["Chunk"] = Relationship(back_populates="document", cascade_delete=True)
     summary: Optional["Summary"] = Relationship(back_populates="document", cascade_delete=True)
@@ -74,8 +74,8 @@ class Summary(SQLModel, table=True):
 class Memory(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
 
-    created_at: datetime.datetime | None
-    modified_at: datetime.datetime | None
+    created_at: str | None
+    modified_at: str | None
     used_model: str
 
     content: str

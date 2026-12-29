@@ -9,7 +9,10 @@ from database.db_schema import Chat
 
 
 def add_chat(title: str | None = None) -> Chat:
-    new_chat = Chat(title=title, timestamp=datetime.datetime.now(datetime.UTC))
+    new_chat = Chat(
+        title=title,
+        timestamp=datetime.datetime.now(datetime.UTC).isoformat()
+    )
 
     with Session(get_engine()) as session:
         session.add(new_chat)

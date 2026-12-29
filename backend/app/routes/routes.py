@@ -1,11 +1,11 @@
 import asyncio
+import hashlib
 import json
+import logging
 import os
-import shutil
 import tempfile
 import time
 import traceback
-from platform import system
 from threading import Thread
 
 import database as db
@@ -13,12 +13,13 @@ from agent import AgentExcutor
 from config import (
     MODELS_PATH,
     PATH,
-    PLATFORM_SLASH,
     check_cfg_file,
     get_config_dir,
+    get_data_path,
     write_cfg_file,
 )
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
+from file_handlers.file_extractor import TEXT_EXTENSIONS
 from fastapi import (
     APIRouter,
     Body,
@@ -36,7 +37,75 @@ from websocket_manager import websocket_manager
 
 from .api_schema import ConfigRequest, MCPConfigRequest, MsgModelRequest, TTSRequest
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
+
+MAX_UPLOAD_SIZE = 100 * 1024 * 1024
+UPLOAD_CHUNK_SIZE = 1024 * 1024
+ALLOWED_UPLOAD_EXTENSIONS = frozenset(
+    {'.pdf', '.png', '.jpg', '.jpeg', '.mp4'}
+    | {f'.{extension}' for extension in TEXT_EXTENSIONS}
+)
+IMAGE_EXTENSIONS = frozenset(('.png', '.jpg', '.jpeg'))
+ALLOWED_MODEL_TYPES = {
+    'text': 'Text',
+    'embedding': 'Embedding',
+    'image': 'Image',
+    'stt': 'STT',
+    'tts': 'TTS'
+}
+
+
+def _safe_upload_name(filename: str | None) -> str:
+    if not isinstance(filename, str):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file name"
+        )
+
+    # Normalize both separators, including on Linux where Windows-style
+    # backslashes are not path separators but could confuse later logic.
+    name = filename.replace('\\', '/').rsplit('/', 1)[-1]
+
+    if (
+        not name
+        or name in ('.', '..')
+        or len(name) > 255
+        or any(ord(char) < 32 for char in name)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file name"
+        )
+
+    extension = os.path.splitext(name)[1].lower()
+
+    if extension not in ALLOWED_UPLOAD_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file type: {extension or 'unknown'}"
+        )
+
+    return name
+
+
+def _is_safe_document_path(uri: str) -> bool:
+    if not uri:
+        return False
+
+    data_path = os.path.realpath(get_data_path())
+    upload_path = os.path.realpath(os.path.join(data_path, 'Upload'))
+    generated_path = os.path.realpath(os.path.join(data_path, 'Generated'))
+    file_path = os.path.realpath(uri)
+
+    try:
+        return (
+            os.path.commonpath([file_path, upload_path]) == upload_path
+            or os.path.commonpath([file_path, generated_path]) == generated_path
+        )
+    except ValueError:
+        return False
 
 
 def _mcp_config_path() -> str:
@@ -336,12 +405,38 @@ async def get_file(file_name: str):
             detail=f"Could not find file {file_name}"
         )
 
+    if not _is_safe_document_path(file.uri):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Could not find file {file_name}"
+        )
+
+    headers = {
+        'Attachment-Id': str(file.id),
+        'File-Name': file.name,
+        'X-Content-Type-Options': 'nosniff'
+    }
+
+    extension = os.path.splitext(file.name)[1].lower()
+    media_type = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg'
+    }.get(extension)
+
+    if media_type is not None:
+        return FileResponse(
+            path=file.uri,
+            headers=headers,
+            media_type=media_type
+        )
+
+    headers['Content-Disposition'] = 'attachment'
+
     return FileResponse(
         path=file.uri,
-        headers={
-            'Attachment-Id': str(file.id),
-            'File-Name': file.name
-        }
+        headers=headers,
+        media_type='application/octet-stream'
     )
 
 @router.get("/uploads")
@@ -353,106 +448,206 @@ async def get_docs():
 async def upload_files(
     data: list[UploadFile] = File(...)
 ):
-    data_dir = PATH[0] if PATH[0] else PATH[1]
+    uploads_path = os.path.join(get_data_path(), 'Upload')
+    os.makedirs(uploads_path, exist_ok=True)
+    created_files = []
 
-    uploads_path = os.path.join(data_dir, 'Upload')
+    def rollback_created_files():
+        for document_id, file_path in reversed(created_files):
+            try:
+                db.delete_document({'id': document_id})
+            except Exception:
+                logger.exception(
+                    "Failed to rollback uploaded document %s",
+                    document_id
+                )
 
-    if not os.path.exists(uploads_path):
-        os.makedirs(uploads_path, exist_ok=True)
+            try:
+                os.unlink(file_path)
+            except OSError:
+                pass
 
-    for file in data:
-        filename = file.filename.split(PLATFORM_SLASH)[-1]
+    try:
+        for file in data:
+            filename = _safe_upload_name(file.filename)
+            file_path = os.path.join(uploads_path, filename)
+            temp_path = file_path + '.part'
 
-        print(f"File name: {filename}")
-        print(f"File mime: {file.content_type}")
-        print(f"Save into: {uploads_path}")
+            try:
+                if (
+                    db.get_document_by_name(filename)
+                    or os.path.exists(file_path)
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"'{filename}' already exists"
+                    )
 
-        file_path = os.path.join(uploads_path, filename)
+                size = 0
+                digest = hashlib.sha256()
 
-        file_from_db = db.get_document_by_name(filename)
-        if file_from_db:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"'{filename}' already exists"
-            )
+                try:
+                    with open(temp_path, 'wb') as buffer:
+                        while True:
+                            chunk = await file.read(UPLOAD_CHUNK_SIZE)
 
-        try:
-            with open(
-                file_path,
-                'wb'
-            ) as buffer:
-                shutil.copyfileobj(file.file, buffer)
-        except Exception as err:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Error while handle file {file.filename} -> {err}"
-            ) from err
+                            if not chunk:
+                                break
 
-        saved = db.create_document(
-            name=file.filename,
-            size=file.size,
-            uri=file_path
+                            size += len(chunk)
+
+                            if size > MAX_UPLOAD_SIZE:
+                                raise HTTPException(
+                                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                                    detail=f"'{filename}' is too large"
+                                )
+
+                            digest.update(chunk)
+                            buffer.write(chunk)
+
+                    if size == 0:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"'{filename}' is empty"
+                        )
+
+                    existing = db.get_document_by_hash(digest.hexdigest())
+
+                    if existing:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail=(
+                                f"'{filename}' has the same content as "
+                                f"'{existing.name}'"
+                            )
+                        )
+
+                    os.replace(temp_path, file_path)
+                except HTTPException:
+                    try:
+                        os.unlink(temp_path)
+                    except OSError:
+                        pass
+                    raise
+                except Exception as err:
+                    try:
+                        os.unlink(temp_path)
+                    except OSError:
+                        pass
+
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail=f"Error while handling file {filename}"
+                    ) from err
+
+                saved = db.create_document(
+                    name=filename,
+                    size=size,
+                    uri=file_path,
+                    doc_hash=digest.hexdigest()
+                )
+
+                if saved is None:
+                    os.unlink(file_path)
+
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail=f"'{filename}' could not be saved"
+                    )
+
+                created_files.append((saved.id, file_path))
+            finally:
+                await file.close()
+    except HTTPException:
+        rollback_created_files()
+        raise
+    except Exception as err:
+        rollback_created_files()
+        ErrorHandler().register(
+            category=ErrorCategory.FILE,
+            severity=ErrorSeverity.ERROR,
+            code="UPLOAD_ERROR",
+            detail=str(err),
+            description="Failed to upload files.",
+            source="upload_files",
+            traceback=traceback.format_exc()
         )
-
-        if not saved:
-            os.remove(file_path)
-
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"'{file.filename}' could not be saved"
-            )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error while handling uploaded files"
+        ) from err
 
     return {'detail': "Data received"}
 
 @router.delete("/uploads")
 async def delete_file(file_name: str = Body(..., embed=True)):
-    file_path = ''
-    for d in PATH:
-        if not d or not os.path.exists(d):
-            continue
-
-        file_path = os.path.join(
-            d,
-            'Upload',
-            file_name.replace(
-                '\\' if system().lower() == 'windows' else '/',
-                ''
-            )
+    if not isinstance(file_name, str) or not file_name.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file name"
         )
 
-    if os.path.exists(file_path) and os.path.isfile(file_path):
-        try:
-            os.remove(file_path)
+    file = db.get_document_by_name(file_name)
 
-            db.delete_document({
-                'name': file_name
-            })
+    if file is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Could not find file {file_name}"
+        )
 
-            return {'detail': f"File {file_name} deleted"}
-        except PermissionError as err:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"File {file_name} has no deletion permission"
-            ) from err
+    if not _is_safe_document_path(file.uri):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Could not find file {file_name}"
+        )
 
-    raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail=f"Unable to reach the file {file_name}"
-    )
+    if not db.delete_document({'id': file.id}):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"File {file_name} could not be deleted"
+        )
+
+    try:
+        if os.path.isfile(file.uri):
+            os.unlink(file.uri)
+    except PermissionError as err:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"File {file_name} has no deletion permission"
+        ) from err
+    except OSError:
+        pass
+
+    return {'detail': f"File {file_name} deleted"}
 
 @router.get("/models/{model_type}")
 async def get_models(model_type: str):
+    canonical_model_type = ALLOWED_MODEL_TYPES.get(model_type.lower())
+
+    if canonical_model_type is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported model type: {model_type}"
+        )
+
     models = []
+
     for d in PATH:
-        if not d or not os.path.exists(d):
+        if not d:
             continue
 
-        path = os.path.join(d, 'Models', model_type)
-        if os.path.isdir(path):
-            for i in os.listdir(path):
-                dir_path = os.path.join(path, i)
-                if os.path.isdir(dir_path) and len(os.listdir(dir_path)) > 0:
-                    models.append(i)
+        models_path = os.path.join(d, 'Models', canonical_model_type)
+
+        if not os.path.isdir(models_path):
+            continue
+
+        for model_name in os.listdir(models_path):
+            model_path = os.path.join(models_path, model_name)
+
+            if os.path.isdir(model_path) and os.listdir(model_path):
+                models.append(model_name)
+
+        break
 
     return {'models': models}
 

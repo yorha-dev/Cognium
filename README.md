@@ -43,7 +43,7 @@ Cognium is a local-first AI assistant platform designed to run LLM inference, ma
     - Raw text files
     - PDF (only text)
     - Image (PNG, JPG, JPEG)
-    - Video (MP4; frame-based processing only)
+    - Video (MP4; stored and referenced as an attachment; video frames are not decoded)
 - Tool calls support
     - Summarize
     - RAG
@@ -114,6 +114,13 @@ The `DATA` directory is automatically created, but a custom path can be configur
 ## Requirements
 - Docker and Docker-compose (for PostgreSQL)
 - Python >= 3.12, < 3.14
+
+## Security notes
+- `start.py` runs the backend and PostgreSQL on `127.0.0.1`; keep the application local unless you add an authentication proxy.
+- HTTP state-changing requests and WebSocket connections are validated against their local `Origin`/`Host`.
+- Uploads are limited to supported text, PDF, image and MP4 extensions, with a 100 MB per-file limit. Audio uploads are limited to 25 MB and must be 16-bit PCM WAV.
+- MCP servers execute local commands. Only add trusted servers to `mcp_config.json`.
+- Generated frontend downloads are extracted with path-traversal protection, but you should still verify the release artifact when auditing an installation.
 
 ## Installation
 1. Clone this repository.

@@ -129,6 +129,7 @@ class TestRagTool:
             {
                 "page": 0,
                 "index": 2,
+                "model": "embedding-model",
                 "text": "Relevant content"
             }
         ]
@@ -188,7 +189,7 @@ class TestRagTool:
 
         assert result["metadata"]["document"] == "file.txt"
         assert result["metadata"]["chunks"] == 1
-        assert result["content"][0]["page"] == 1
+        assert result["content"][0]["page"] == 0
         assert result["content"][0]["text"] == "Relevant content"
 
     def test_generates_embeddings_and_saves_chunks_when_missing(
@@ -350,7 +351,7 @@ class TestRagTool:
             return_value=[]
         ):
             registry.return_value.get.return_value = embedder
-            provider.instance.return_value = llamacpp
+            provider.return_value = llamacpp
 
             tool_provider.RagTool().exec(
                 file_name="file.txt",

@@ -9,7 +9,13 @@ from threading import Thread
 
 import database as db
 from agent import AgentExcutor
-from config import MODELS_PATH, PATH, PLATFORM_SLASH, check_cfg_file
+from config import (
+    MODELS_PATH,
+    PATH,
+    PLATFORM_SLASH,
+    check_cfg_file,
+    write_cfg_file,
+)
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from fastapi import (
     APIRouter,
@@ -351,52 +357,18 @@ async def get_models(model_type: str):
 
 @router.get("/config")
 async def get_cfg():
-    fallback_cfg = {
-        'sys_prt': 'You are an Artificial inteligence assistant built to answer in the question`s language.',
-        'llm_model': '',
-        'embedding_model': '',
-        'diffusion_model': '',
-        'temp': 0.8,
-        'max_tokens': -1,
-        'top_k': 40,
-        'top_p': 0.95,
-        'min_p': 0.05,
-        'stt_model': '',
-        'tts_model': '',
-        'voice': '',
-        'tts_speed': 1.0
-    }
+    return check_cfg_file()
 
-    cfg_path = ''
-    cfg_path = os.path.join(PATH[0], 'Config') if PATH[0] else os.path.join(PATH[1], 'Config')
-
-    if os.path.exists(cfg_path):
-        with open(os.path.join(cfg_path, 'config.json'), encoding='UTF-8') as file:
-            return json.loads(file.read())
-    else:
-        os.makedirs(
-            cfg_path,
-            exist_ok=True
-        )
-
-        with open(f'{cfg_path}/config.json', 'w', encoding='UTF-8') as save_file:
-            json.dump(fallback_cfg, save_file)
-
-        return fallback_cfg
 
 @router.post("/config")
 async def update_cfg(new_cfg: ConfigRequest):
-    cfg_path = ''
-    cfg_path = f'{PATH[0]}/Config' if PATH[0] else f'{PATH[1]}/Config'
+    current_cfg = check_cfg_file()
+    updated_cfg = {
+        **current_cfg,
+        **new_cfg.model_dump()
+    }
 
-    if not os.path.exists(cfg_path):
-        os.makedirs(
-            cfg_path,
-            exist_ok=True
-        )
-
-    with open(os.path.join(cfg_path, 'config.json'), 'w', encoding='UTF-8') as cfg_file:
-        json.dump(new_cfg.model_dump(), cfg_file)
+    write_cfg_file(updated_cfg)
 
     return {"detail": "Config updated"}
 

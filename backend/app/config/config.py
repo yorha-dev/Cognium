@@ -1,48 +1,143 @@
 import json
 import os
+import tempfile
+from copy import deepcopy
 from platform import system
 
 from dotenv import load_dotenv
 
-os.chdir(os.path.join(
+ROOT = os.path.abspath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
-    '..', '..', '..' 
+    '..', '..', '..'
 ))
-
-ROOT = os.path.abspath(os.curdir)
 
 load_dotenv(os.path.join(ROOT, '.env'))
 
 CONSTRAINT = ('1', 'y', 'yes', 'true')
 
-PATH = (os.getenv('DATA_PATH'), os.path.join(ROOT, 'DATA'))
-
 PLATFORM_SLASH = '\\' if system().lower() == 'windows' else '/'
 
+
+def _resolve_data_path(value: str | None) -> str | None:
+    if not value:
+        return None
+
+    if not os.path.isabs(value):
+        return os.path.abspath(os.path.join(ROOT, value))
+
+    return value
+
+
+PATH = (
+    _resolve_data_path(os.getenv('DATA_PATH')),
+    os.path.join(ROOT, 'DATA')
+)
+
+DEFAULT_CONFIG = {
+    'sys_prt': (
+        'You are an Artificial inteligence assistant built to answer '
+        'in the question`s language.'
+    ),
+    'llm_model': '',
+    'embedding_model': '',
+    'diffusion_model': '',
+    'temp': 0.8,
+    'max_tokens': -1,
+    'top_k': 40,
+    'top_p': 0.95,
+    'min_p': 0.05,
+    'stt_model': '',
+    'tts_model': '',
+    'voice': '',
+    'tts_speed': 1.0,
+    'tts_provider': 'kitten'
+}
+
+
+def get_data_path() -> str:
+    return PATH[0] if PATH[0] else PATH[1]
+
+
+def get_config_dir() -> str:
+    return os.path.join(get_data_path(), 'Config')
+
+
+def get_config_path() -> str:
+    return os.path.join(get_config_dir(), 'config.json')
+
+
+def write_cfg_file(config: dict) -> None:
+    """Write config.json atomically to avoid readers seeing partial content."""
+    cfg_dir = get_config_dir()
+    os.makedirs(cfg_dir, exist_ok=True)
+
+    fd, temp_path = tempfile.mkstemp(
+        dir=cfg_dir,
+        prefix='.config.',
+        suffix='.tmp'
+    )
+
+    try:
+        with os.fdopen(fd, 'w', encoding='UTF-8') as cfg_file:
+            json.dump(config, cfg_file)
+
+        os.replace(temp_path, get_config_path())
+    except Exception:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+
+        raise
+
+
+def check_cfg_file() -> dict:
+    """Load config.json, creating/restoring the default config if needed."""
+    cfg_path = get_config_path()
+    cfg_dir = get_config_dir()
+    os.makedirs(cfg_dir, exist_ok=True)
+
+    if not os.path.isfile(cfg_path):
+        config = deepcopy(DEFAULT_CONFIG)
+        write_cfg_file(config)
+        return config
+
+    try:
+        with open(cfg_path, encoding='UTF-8') as cfg_file:
+            content = cfg_file.read().strip()
+            config = json.loads(content) if content else None
+
+        if not isinstance(config, dict):
+            raise ValueError('config.json must contain a JSON object')
+
+        return config
+    except (OSError, ValueError, json.JSONDecodeError):
+        # Preserve the invalid file for debugging and restore a usable config.
+        try:
+            backup_path = cfg_path + '.invalid'
+            if os.path.exists(cfg_path):
+                os.replace(cfg_path, backup_path)
+        except OSError:
+            pass
+
+        config = deepcopy(DEFAULT_CONFIG)
+        write_cfg_file(config)
+        return config
+
+
 MODELS_PATH = os.path.join(
-    PATH[0] if PATH[0] else PATH[1],
+    get_data_path(),
     'Models'
 )
 
+
 class DbConfig:
-    DB_HOST = os.getenv('DB_HOST')
-    DB_PORT = os.getenv('DB_PORT')
+    DB_HOST = os.getenv('DB_HOST', 'localhost') or 'localhost'
+    DB_PORT = os.getenv('DB_PORT', '5432') or '5432'
 
-    DB_NAME = os.getenv('DB_NAME')
-    DB_USER = os.getenv('DB_USER')
-    DB_PASSWORD = os.getenv('DB_PASSWORD')
+    DB_NAME = os.getenv('DB_NAME', 'chat') or 'chat'
+    DB_USER = os.getenv('DB_USER', 'user') or 'user'
+    DB_PASSWORD = os.getenv('DB_PASSWORD', 'password') or 'password'
 
-    DB_PERSISTENT = os.getenv('DB_PERSISTENT', default="true")
-    DB_ECHO = os.getenv('DB_ECHO', default="false")
-
-def check_cfg_file():
-    data_path = PATH[0] if PATH[0] else PATH[1]
-
-    cfg_path = os.path.join(data_path, 'Config')
-    if not os.path.exists(cfg_path):
-        os.makedirs(cfg_path, exist_ok=True)
-
-    with open(os.path.join(cfg_path, 'config.json'), 'a+', encoding='UTF-8') as cfg_file:
-        cfg_file.seek(0)
-
-        return json.loads(cfg_file.read())
+    DB_PERSISTENT = os.getenv('DB_PERSISTENT', default="true") or "true"
+    DB_ECHO = os.getenv('DB_ECHO', default="false") or "false"

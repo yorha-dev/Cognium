@@ -130,6 +130,13 @@ MODELS_PATH = os.path.join(
     'Models'
 )
 
+try:
+    EMBEDDING_DIM = int(os.getenv('EMBEDDING_DIM', '1024'))
+    if EMBEDDING_DIM <= 0:
+        raise ValueError
+except ValueError:
+    EMBEDDING_DIM = 1024
+
 
 class DbConfig:
     DB_HOST = os.getenv('DB_HOST', 'localhost') or 'localhost'

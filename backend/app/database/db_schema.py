@@ -1,6 +1,7 @@
 import datetime
 from typing import Optional
 
+from config import EMBEDDING_DIM
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import Column
 from sqlmodel import Field, Relationship, SQLModel
@@ -52,7 +53,9 @@ class Chunk(SQLModel, table=True):
     model: str
     index: int
     text: str
-    embedding: list[float] = Field(sa_column=Column(Vector(1024)))
+    embedding: list[float] = Field(
+        sa_column=Column(Vector(EMBEDDING_DIM))
+    )
 
     document_id: int = Field(
         foreign_key="document.id", nullable=False, ondelete="CASCADE"
@@ -76,4 +79,6 @@ class Memory(SQLModel, table=True):
     used_model: str
 
     content: str
-    embedding: list[float] = Field(sa_column=Column(Vector(1024)))
+    embedding: list[float] = Field(
+        sa_column=Column(Vector(EMBEDDING_DIM))
+    )

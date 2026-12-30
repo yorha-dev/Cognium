@@ -145,14 +145,15 @@ class TestUpdateMessage:
 
         document = SimpleNamespace(id=20, name="file.txt")
 
-        db_session.exec.return_value.one_or_none.return_value = message
+        message_result = MagicMock()
+        message_result.one_or_none.return_value = message
 
-        with patch.object(
-            operations, "get_document_by_name", return_value=document
-        ) as get_document:
-            result = operations.update_message(10, 1, "user", "Hello", [{"name": "file.txt"}])
+        document_result = MagicMock()
+        document_result.one_or_none.return_value = document
 
-        get_document.assert_called_once_with("file.txt")
+        db_session.exec.side_effect = [message_result, document_result]
+
+        result = operations.update_message(10, 1, "user", "Hello", [{"name": "file.txt"}])
 
         assert len(message.attachments) == 1
         assert message.attachments[0].message_id == 1

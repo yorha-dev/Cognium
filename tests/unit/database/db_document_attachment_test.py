@@ -40,3 +40,67 @@ def test_delete_document_with_attachment(sqlite_engine):
 
     assert len(messages) == 1
     assert messages[0]["attachments"] == []
+
+
+def test_update_message_replaces_attachments_without_duplicate_key(sqlite_engine):
+    first_document = db.create_document(
+        "first.txt",
+        10,
+        "/tmp/first.txt",
+        "hash-first",
+    )
+    second_document = db.create_document(
+        "second.txt",
+        10,
+        "/tmp/second.txt",
+        "hash-second",
+    )
+    chat = db.add_chat("chat")
+
+    message = db.add_message(
+        chat.id,
+        "user",
+        "hello",
+        [{"name": first_document.name}],
+    )
+
+    assert message is not None
+
+    updated = db.update_message(
+        chat.id,
+        message.id,
+        "user",
+        "updated",
+        [{"name": second_document.name}],
+    )
+
+    assert updated is not None
+
+    attachments = db.get_messages(chat.id)[0]["attachments"]
+
+    assert [attachment["name"] for attachment in attachments] == ["second.txt"]
+
+    updated = db.update_message(
+        chat.id,
+        message.id,
+        "user",
+        "updated again",
+        [{"name": second_document.name}],
+    )
+
+    assert updated is not None
+
+    attachments = db.get_messages(chat.id)[0]["attachments"]
+
+    assert [attachment["name"] for attachment in attachments] == ["second.txt"]
+
+    updated = db.update_message(
+        chat.id,
+        message.id,
+        "user",
+        "cleared",
+        [],
+    )
+
+    assert updated is not None
+    assert db.get_messages(chat.id)[0]["attachments"] == []

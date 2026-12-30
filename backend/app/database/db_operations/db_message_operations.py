@@ -4,10 +4,10 @@ from typing import cast
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from sqlalchemy.orm import QueryableAttribute, selectinload
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, select
 
 from database.db_conn import get_engine
-from database.db_schema import Attachment, Chat, Message
+from database.db_schema import Attachment, Chat, Document, Message
 
 from .db_document_operations import get_document_by_name
 
@@ -95,14 +95,19 @@ def update_message(
         msg.timestamp = datetime.datetime.now(datetime.UTC).isoformat()
 
         if attachments is not None:
-            session.exec(
-                delete(Attachment).where(
-                    Attachment.message_id == msg.id  # type: ignore[arg-type]
-                )
-            )
-            session.flush()
+            message_id = msg.id
 
-            seen = set()
+            if message_id is None:
+                return None
+
+            existing_attachments = {
+                attachment.document_id: attachment
+                for attachment in msg.attachments
+                if attachment.document_id is not None
+            }
+
+            desired_attachments: list[Document] = []
+            seen: set[str] = set()
 
             for att in attachments:
                 name = att.get("name") if isinstance(att, dict) else None
@@ -111,12 +116,31 @@ def update_message(
                     continue
 
                 seen.add(name)
-                doc = get_document_by_name(name)
 
-                if doc is None or doc.id is None or msg.id is None:
+                doc = session.exec(select(Document).where(Document.name == name)).one_or_none()
+
+                if doc is None or doc.id is None:
                     continue
 
-                msg.attachments.append(Attachment(message_id=msg.id, document_id=doc.id))
+                desired_attachments.append(doc)
+
+            desired_ids = {doc.id for doc in desired_attachments if doc.id is not None}
+
+            for document_id, attachment in existing_attachments.items():
+                if document_id not in desired_ids:
+                    msg.attachments.remove(attachment)
+                    session.delete(attachment)
+
+            session.flush()
+
+            for doc in desired_attachments:
+                if doc.id is not None and doc.id not in existing_attachments:
+                    msg.attachments.append(
+                        Attachment(
+                            message_id=message_id,
+                            document_id=doc.id,
+                        )
+                    )
 
         session.add(msg)
 

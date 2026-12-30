@@ -1,29 +1,24 @@
+import gzip
+import http.client as http_client
 import ipaddress
 import json
 import socket
+import ssl
+import zlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
-from urllib.request import (
-    HTTPDefaultErrorHandler,
-    HTTPHandler,
-    HTTPRedirectHandler,
-    HTTPSHandler,
-    Request,
-    build_opener,
-)
+from urllib.parse import urljoin, urlsplit
 
 from trafilatura import extract
 
 MAX_URL_LENGTH = 2048
 MAX_CONTENT_LENGTH = 5 * 1024 * 1024
+MAX_REDIRECTS = 5
 FETCH_TIMEOUT = 15
+USER_AGENT = "Cognium/1.0 (+local assistant)"
 
 
-def validate_url(url: str) -> None:
-    """Allow only public HTTP(S) URLs and reject addresses that resolve
-    to private, loopback, link-local or otherwise non-global networks."""
+def _parse_url(url: str):
     if not url or len(url) > MAX_URL_LENGTH:
         raise ValueError("Invalid URL")
 
@@ -43,6 +38,13 @@ def validate_url(url: str) -> None:
     if parsed.username or parsed.password:
         raise ValueError("URL must not contain credentials")
 
+    return parsed, hostname, port
+
+
+def _resolve_public_url(url: str) -> tuple[str, int]:
+    """Resolve a URL once and return a pinned public address."""
+    parsed, hostname, port = _parse_url(url)
+
     try:
         address_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
     except socket.gaierror as err:
@@ -57,11 +59,15 @@ def validate_url(url: str) -> None:
         if not ip.is_global:
             raise ValueError("URL resolves to a non-public address")
 
+    resolved_port = port or (443 if parsed.scheme == "https" else 80)
 
-class SafeRedirectHandler(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        validate_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+    return str(address_infos[0][4][0]), int(resolved_port)
+
+
+def validate_url(url: str) -> None:
+    """Allow only public HTTP(S) URLs and reject addresses that resolve
+    to private, loopback, link-local or otherwise non-public networks."""
+    _resolve_public_url(url)
 
 
 @dataclass
@@ -106,10 +112,134 @@ class WebFetchRegistry:
         return f"Error: {name} is not a valid web fetch engine."
 
 
+class _PinnedHTTPSConnection(http_client.HTTPSConnection):
+    """Connect to a validated IP while preserving hostname-based TLS SNI."""
+
+    def __init__(self, ip: str, hostname: str, port: int, timeout: float, context):
+        super().__init__(hostname, port, timeout=timeout, context=context)
+
+        self._pinned_ip = ip
+        self._pinned_hostname = hostname
+        self._ssl_context = context
+
+    def connect(self):
+        self.host = self._pinned_ip
+        http_client.HTTPConnection.connect(self)
+
+        self.host = self._pinned_hostname
+        self.sock = self._ssl_context.wrap_socket(
+            self.sock,
+            server_hostname=self._pinned_hostname,
+        )
+
+
+def _request_path(parsed) -> str:
+    path = parsed.path or "/"
+
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+
+    return path
+
+
+def _decompress(raw_page: bytes, encoding: str) -> bytes:
+    encoding = encoding.lower().strip()
+
+    if encoding == "gzip":
+        return gzip.decompress(raw_page)
+
+    if encoding == "deflate":
+        try:
+            return zlib.decompress(raw_page)
+        except zlib.error:
+            return zlib.decompress(raw_page, -zlib.MAX_WBITS)
+
+    return raw_page
+
+
 class TrafilaturaWebFetch(WebFetchProvider):
     @property
     def name(self) -> str:
         return "trafilatura"
+
+    def _fetch_url(self, url: str) -> str:
+        current_url = url
+
+        for _ in range(MAX_REDIRECTS + 1):
+            parsed, hostname, _ = _parse_url(current_url)
+            ip, port = _resolve_public_url(current_url)
+
+            headers = {
+                "Host": parsed.netloc,
+                "User-Agent": USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml",
+                "Accept-Encoding": "identity",
+            }
+
+            connection: http_client.HTTPConnection
+
+            try:
+                if parsed.scheme == "https":
+                    connection = _PinnedHTTPSConnection(
+                        ip,
+                        hostname,
+                        port,
+                        FETCH_TIMEOUT,
+                        ssl.create_default_context(),
+                    )
+                else:
+                    connection = http_client.HTTPConnection(
+                        ip,
+                        port,
+                        timeout=FETCH_TIMEOUT,
+                    )
+
+                try:
+                    connection.request("GET", _request_path(parsed), headers=headers)
+                    response = connection.getresponse()
+
+                    if response.status in (301, 302, 303, 307, 308):
+                        location = response.getheader("Location")
+
+                        if not location:
+                            return f'page from "{url}" not found'
+
+                        current_url = urljoin(current_url, location)
+                        continue
+
+                    if not 200 <= response.status < 300:
+                        return f'page from "{url}" not found'
+
+                    content_length = response.getheader("Content-Length")
+
+                    if (
+                        content_length
+                        and content_length.isdigit()
+                        and int(content_length) > MAX_CONTENT_LENGTH
+                    ):
+                        return f'Page from "{url}" is too large'
+
+                    raw_page = response.read(MAX_CONTENT_LENGTH + 1)
+                    content_encoding = response.getheader("Content-Encoding") or ""
+                finally:
+                    connection.close()
+            except (http_client.HTTPException, OSError):
+                return f'page from "{url}" not found'
+
+            if len(raw_page) > MAX_CONTENT_LENGTH:
+                return f'Page from "{url}" is too large'
+
+            try:
+                raw_page = _decompress(raw_page, content_encoding)
+            except (OSError, zlib.error, EOFError):
+                return f'Extraction of "{url}" has failed'
+
+            if len(raw_page) > MAX_CONTENT_LENGTH:
+                return f'Page from "{url}" is too large'
+
+            return raw_page.decode("utf-8", errors="replace")
+
+        return f'Page from "{url}" has too many redirects'
 
     def fetch(self, **kwargs):
         if not kwargs.get("url"):
@@ -118,35 +248,9 @@ class TrafilaturaWebFetch(WebFetchProvider):
         url = kwargs["url"]
 
         try:
-            validate_url(url)
+            html_page = self._fetch_url(url)
         except ValueError:
             return "URL not permitted"
-
-        opener = build_opener(
-            SafeRedirectHandler(), HTTPHandler(), HTTPSHandler(), HTTPDefaultErrorHandler()
-        )
-
-        request = Request(url, headers={"User-Agent": "Cognium/1.0 (+local assistant)"})
-
-        try:
-            with opener.open(request, timeout=FETCH_TIMEOUT) as response:
-                content_length = response.headers.get("Content-Length")
-
-                if (
-                    content_length
-                    and content_length.isdigit()
-                    and int(content_length) > MAX_CONTENT_LENGTH
-                ):
-                    return f'Page from "{url}" is too large'
-
-                raw_page = response.read(MAX_CONTENT_LENGTH + 1)
-        except (HTTPError, URLError, TimeoutError):
-            return f'page from "{url}" not found'
-
-        if len(raw_page) > MAX_CONTENT_LENGTH:
-            return f'Page from "{url}" is too large'
-
-        html_page = raw_page.decode("utf-8", errors="replace")
 
         extracted_content = extract(
             html_page, with_metadata=True, output_format="json", include_comments=False

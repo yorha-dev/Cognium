@@ -395,7 +395,12 @@ async def websocket(ws: WebSocket):
             elapsed = time.perf_counter() - start
 
             try:
-                tokens = len(LlamacppProvider().tokenize(resp))
+                tokens = len(
+                    await asyncio.to_thread(
+                        LlamacppProvider().tokenize,
+                        resp,
+                    )
+                )
             except Exception:
                 tokens = token
 

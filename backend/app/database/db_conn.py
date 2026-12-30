@@ -4,8 +4,9 @@ from collections.abc import Iterator
 from urllib.parse import quote_plus
 from uuid import uuid4
 
-from config import CONSTRAINT, DbConfig
+from config import CONSTRAINT, EMBEDDING_DIM, DbConfig
 from sqlalchemy import event, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import QueuePool
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -31,6 +32,38 @@ def _set_sqlite_pragma(dbapi_connection, connection_record):
         cursor.close()
 
 
+def _validate_vector_dimension(engine):
+    if engine.dialect.name != "postgresql":
+        return
+
+    query = text(
+        """
+        SELECT a.atttypmod
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        WHERE c.relname IN ('chunk', 'memory')
+          AND a.attname = 'embedding'
+          AND a.attnum > 0
+        """
+    )
+
+    with engine.connect() as connection:
+        rows = connection.execute(query).all()
+
+    for row in rows:
+        typmod = row[0]
+
+        if typmod is None or typmod == -1:
+            continue
+
+        if typmod != EMBEDDING_DIM:
+            raise RuntimeError(
+                f"Embedding dimension mismatch: database uses {typmod}, "
+                f"but EMBEDDING_DIM is {EMBEDDING_DIM}. Recreate the database "
+                "or migrate the embedding columns."
+            )
+
+
 def init_db():
     echo = bool(DbConfig.DB_ECHO and DbConfig.DB_ECHO.strip().lower() in CONSTRAINT)
     persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
@@ -46,8 +79,15 @@ def init_db():
         eng = create_engine(url, echo=echo)
 
         # pgvector types require the extension to exist before create_all.
-        with eng.begin() as connection:
-            connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        try:
+            with eng.begin() as connection:
+                connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        except DBAPIError as err:
+            raise RuntimeError(
+                "Failed to create the pgvector extension. Grant the database "
+                "user permission to create extensions or create it manually "
+                "with: CREATE EXTENSION IF NOT EXISTS vector;"
+            ) from err
     else:
         # Use a named shared-cache in-memory database. Access is serialized by
         # session_scope() because SQLite shared-cache table locks are not
@@ -69,6 +109,9 @@ def init_db():
         event.listen(eng, "connect", _set_sqlite_pragma)
 
     SQLModel.metadata.create_all(eng)
+
+    if persistent:
+        _validate_vector_dimension(eng)
 
     return eng
 

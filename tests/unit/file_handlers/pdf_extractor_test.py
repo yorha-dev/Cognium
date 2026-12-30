@@ -12,7 +12,7 @@ def mock_pdf_factory():
     def create_pdf(pages):
         mock_doc = MagicMock()
 
-        mock_doc.__iter__.return_value = iter(pages)
+        mock_doc.pages = MagicMock(side_effect=lambda *args, **kwargs: iter(pages))
         mock_doc.__len__.return_value = len(pages)
 
         return mock_doc

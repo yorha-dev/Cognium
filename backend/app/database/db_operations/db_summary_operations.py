@@ -1,16 +1,16 @@
 import traceback
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
-from sqlmodel import Session, select
+from sqlmodel import select
 
-from database.db_conn import get_engine
+from database.db_conn import session_scope
 from database.db_schema import Document, Summary
 
 
 def save_summary(document_id: int, text: str) -> Summary:
     summary = Summary(document_id=document_id, text=text)
 
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         session.add(summary)
 
         try:
@@ -37,7 +37,7 @@ def save_summary(document_id: int, text: str) -> Summary:
 
 def get_summary(tag) -> Summary | None:
     summary = None
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         if tag.get("document_id") is not None:
             summary = session.exec(
                 select(Summary).where(Summary.document_id == tag["document_id"])

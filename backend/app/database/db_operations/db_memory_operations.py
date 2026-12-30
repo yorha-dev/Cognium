@@ -4,9 +4,9 @@ import traceback
 import numpy as np
 from config import CONSTRAINT, DbConfig
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
-from sqlmodel import Session, select
+from sqlmodel import select
 
-from database.db_conn import get_engine
+from database.db_conn import session_scope
 from database.db_schema import Memory
 
 
@@ -19,7 +19,7 @@ def create_memory(used_model: str, content: str, embedding: list[float]) -> Memo
         embedding=embedding,
     )
 
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         session.add(mem)
 
         try:
@@ -47,7 +47,7 @@ def create_memory(used_model: str, content: str, embedding: list[float]) -> Memo
 def update_memory(
     mem_id: int, content: str, embedding: list[float], used_model: str
 ) -> Memory | None:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         mem: Memory | None = session.exec(select(Memory).where(Memory.id == mem_id)).one_or_none()
 
         if mem is None:
@@ -83,7 +83,7 @@ def update_memory(
 
 
 def delete_memory(mem_id: int) -> bool:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         mem = session.exec(select(Memory).where(Memory.id == mem_id)).one_or_none()
 
         if mem is None:
@@ -112,7 +112,7 @@ def delete_memory(mem_id: int) -> bool:
 
 
 def search_memory(query: list[float], top_k: int) -> list[Memory]:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
 
         if persistent:

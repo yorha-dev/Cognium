@@ -3,9 +3,9 @@ import traceback
 import numpy as np
 from config import CONSTRAINT, DbConfig
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
-from sqlmodel import Session, delete, select
+from sqlmodel import delete, select
 
-from database.db_conn import get_engine
+from database.db_conn import session_scope
 from database.db_schema import Chunk, Document
 
 
@@ -29,7 +29,7 @@ def save_chunk(
         embedding=embedding,
     )
 
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         result = session.exec(select(Document).where(Document.id == document_id))
 
         chunk.document = result.one()
@@ -57,7 +57,7 @@ def save_chunk(
 
 
 def delete_chunks(document_id: int) -> None:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         session.exec(
             delete(Chunk).where(
                 Chunk.document_id == document_id  # type: ignore[arg-type]
@@ -83,7 +83,7 @@ def delete_chunks(document_id: int) -> None:
 
 
 def get_chunk(document_id: int, index: int):
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         result = session.exec(
             select(Chunk).where(Chunk.document_id == document_id, Chunk.index == index)
         ).one_or_none()
@@ -92,14 +92,14 @@ def get_chunk(document_id: int, index: int):
 
 
 def get_chunks(document_id: int) -> list[dict]:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         chunks = session.exec(select(Chunk).where(Chunk.document_id == document_id)).all()
 
         return [chunk.model_dump() for chunk in chunks]
 
 
 def chunk_similarity_search(document_id: int, query: list[float], top_k: int) -> list[dict]:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
 
         if persistent:

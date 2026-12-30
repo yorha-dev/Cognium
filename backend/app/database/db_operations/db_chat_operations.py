@@ -2,16 +2,16 @@ import datetime
 import traceback
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
-from sqlmodel import Session, select
+from sqlmodel import select
 
-from database.db_conn import get_engine
+from database.db_conn import session_scope
 from database.db_schema import Chat
 
 
 def add_chat(title: str | None = None) -> Chat:
     new_chat = Chat(title=title, timestamp=datetime.datetime.now(datetime.UTC).isoformat())
 
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         session.add(new_chat)
 
         try:
@@ -37,7 +37,7 @@ def add_chat(title: str | None = None) -> Chat:
 
 
 def update_chat(chat_id: int, title: str) -> Chat | None:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         result = session.exec(select(Chat).where(Chat.id == chat_id))
         chat: Chat | None = result.one_or_none()
 
@@ -71,7 +71,7 @@ def update_chat(chat_id: int, title: str) -> Chat | None:
 
 
 def delete_chat(chat_id: int) -> bool:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         statement = select(Chat).where(Chat.id == chat_id)
         chat = session.exec(statement).one_or_none()
 
@@ -101,7 +101,7 @@ def delete_chat(chat_id: int) -> bool:
 
 
 def get_chats() -> list[Chat]:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         chat_list = session.exec(
             select(Chat).order_by(Chat.id)  # type: ignore[arg-type]
         ).all()
@@ -110,7 +110,7 @@ def get_chats() -> list[Chat]:
 
 
 def get_chat(chat_id: int) -> Chat | None:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         statement = select(Chat).where(Chat.id == chat_id)
         result = session.exec(statement)
 

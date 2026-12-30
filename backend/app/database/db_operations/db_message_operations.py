@@ -4,12 +4,10 @@ from typing import cast
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from sqlalchemy.orm import QueryableAttribute, selectinload
-from sqlmodel import Session, select
+from sqlmodel import select
 
-from database.db_conn import get_engine
+from database.db_conn import session_scope
 from database.db_schema import Attachment, Chat, Document, Message
-
-from .db_document_operations import get_document_by_name
 
 
 def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) -> Message | None:
@@ -23,7 +21,7 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
 
     msg.attachments = []
 
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         result = session.exec(select(Chat).where(Chat.id == chat_id))
         chat = result.one_or_none()
 
@@ -40,7 +38,7 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
                     continue
 
                 seen.add(name)
-                doc = get_document_by_name(name)
+                doc = session.exec(select(Document).where(Document.name == name)).one_or_none()
 
                 if doc is None or doc.id is None:
                     continue
@@ -81,7 +79,7 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
 def update_message(
     chat_id: int, msg_id: int, role: str, content: str, attachments: list[dict]
 ) -> Message | None:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         msg: Message | None = session.exec(
             select(Message).where(Message.chat_id == chat_id, Message.id == msg_id)
         ).one_or_none()
@@ -167,7 +165,7 @@ def update_message(
 
 
 def get_messages(chat_id: int) -> list[dict]:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         msg_obj_list = session.exec(
             select(Message)
             .where(Message.chat_id == chat_id)
@@ -200,7 +198,7 @@ def get_messages(chat_id: int) -> list[dict]:
 
 
 def get_message(chat_id: int, msg_id: int):
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         msg: Message | None = session.exec(
             select(Message)
             .where(Message.chat_id == chat_id, Message.id == msg_id)

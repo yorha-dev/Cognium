@@ -13,12 +13,9 @@ def session():
 
 @pytest.fixture
 def session_context(session):
-    with (
-        patch.object(operations, "get_engine", return_value=MagicMock()),
-        patch.object(operations, "Session") as session_cls,
-    ):
-        session_cls.return_value.__enter__.return_value = session
-        session_cls.return_value.__exit__.return_value = False
+    with patch.object(operations, "session_scope") as session_scope:
+        session_scope.return_value.__enter__.return_value = session
+        session_scope.return_value.__exit__.return_value = False
         yield session
 
 

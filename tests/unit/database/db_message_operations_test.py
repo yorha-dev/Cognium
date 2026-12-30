@@ -14,12 +14,9 @@ def session():
 
 @pytest.fixture
 def db_session(session):
-    with (
-        patch.object(operations, "get_engine", return_value=MagicMock()),
-        patch.object(operations, "Session") as session_cls,
-    ):
-        session_cls.return_value.__enter__.return_value = session
-        session_cls.return_value.__exit__.return_value = False
+    with patch.object(operations, "session_scope") as session_scope:
+        session_scope.return_value.__enter__.return_value = session
+        session_scope.return_value.__exit__.return_value = False
         yield session
 
 
@@ -71,20 +68,21 @@ class TestAddMessage:
 
     def test_resolves_document_attachments(self, db_session):
         chat = MagicMock()
-        db_session.exec.return_value.one_or_none.return_value = chat
+        document = SimpleNamespace(id=20, name="file.txt")
+
+        chat_result = MagicMock()
+        chat_result.one_or_none.return_value = chat
+
+        document_result = MagicMock()
+        document_result.one_or_none.return_value = document
+
+        db_session.exec.side_effect = [chat_result, document_result]
 
         db_session.refresh.side_effect = lambda msg: setattr(msg, "id", 1)
 
-        document = SimpleNamespace(id=20, name="file.txt")
-
-        with patch.object(
-            operations, "get_document_by_name", return_value=document
-        ) as get_document:
-            result = operations.add_message(10, "user", "test attachment", [{"name": "file.txt"}])
+        result = operations.add_message(10, "user", "test attachment", [{"name": "file.txt"}])
 
         message = db_session.add.call_args.args[0]
-
-        get_document.assert_called_once_with("file.txt")
 
         assert len(message.attachments) == 1
         assert message.attachments[0].message_id is None

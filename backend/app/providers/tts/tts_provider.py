@@ -186,7 +186,13 @@ class KittenttsProvider(TTSProvider):
 
         voice = kwargs.get("voice") or "Rosie"
 
-        audio_pcm = model.generate(text, voice=voice, speed=speed, clean_text=True)
+        with self._get_lock():
+            audio_pcm = model.generate(
+                text,
+                voice=voice,
+                speed=speed,
+                clean_text=True,
+            )
 
         audio = pcm_2_wav(audio_pcm)
 

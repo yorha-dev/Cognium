@@ -76,9 +76,10 @@ class WhispercppProvider(STTProvider):
         if shaped_samples.size == 0:
             return np.empty(0, dtype=np.float32)
 
-        mono_samples = cast(
-            np.ndarray, shaped_samples.mean(axis=1) if channels > 1 else shaped_samples
-        )
+        if channels > 1:
+            mono_samples = cast(np.ndarray, shaped_samples.mean(axis=1))
+        else:
+            mono_samples = cast(np.ndarray, shaped_samples.reshape(-1))
 
         audio: np.ndarray = mono_samples.astype(np.float32) / 32768.0
 
@@ -144,7 +145,9 @@ class WhispercppProvider(STTProvider):
             return ""
 
         model = self._get_model(kwargs.get("stt_model"))
-        segments = model.transcribe(np_array)
+
+        with self._get_lock():
+            segments = model.transcribe(np_array)
 
         text = ""
         for segment in segments:

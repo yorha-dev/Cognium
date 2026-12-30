@@ -1,6 +1,10 @@
 import io
 import struct
+import threading
+import time
 import wave
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -78,3 +82,46 @@ def test_wav_to_float_array_rejects_non_pcm():
 
     with pytest.raises(ValueError, match="16-bit PCM"):
         WhispercppProvider._wav_to_float_array(data)
+
+
+def test_transcript_serializes_model_inference():
+    provider = WhispercppProvider()
+    provider._models.clear()
+
+    model = MagicMock()
+    state = {"active": 0, "max_active": 0}
+    state_lock = threading.Lock()
+
+    def transcribe(*args, **kwargs):
+        with state_lock:
+            state["active"] += 1
+            state["max_active"] = max(state["max_active"], state["active"])
+
+        time.sleep(0.02)
+
+        with state_lock:
+            state["active"] -= 1
+
+        return [SimpleNamespace(text="ok")]
+
+    model.transcribe.side_effect = transcribe
+
+    model_name = "test-model"
+    provider._models[model_name] = model
+
+    audio = make_wav([0, 16384], sample_rate=16000)
+
+    def transcript():
+        provider.transcript(stt_model=model_name, audio=audio)
+
+    threads = [threading.Thread(target=transcript) for _ in range(4)]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join(timeout=5)
+
+    provider._models.clear()
+
+    assert state["max_active"] == 1

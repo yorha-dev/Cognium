@@ -38,7 +38,10 @@ class Document(SQLModel, table=True):
     chunks: list["Chunk"] = Relationship(back_populates="document", cascade_delete=True)
     summary: Optional["Summary"] = Relationship(back_populates="document", cascade_delete=True)
 
-    attachments: list["Attachment"] = Relationship(back_populates="document")
+    attachments: list["Attachment"] = Relationship(
+        back_populates="document",
+        cascade_delete=True,
+    )
 
 
 class Attachment(SQLModel, table=True):

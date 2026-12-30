@@ -241,7 +241,12 @@ class LlamacppProvider(AIProvider):
         streaming = config.get("stream", True)
 
         if streaming:
-            return self._generate_stream(messages, **config)
+            # ``messages`` was already normalized above. Do not forward the
+            # original value as a keyword argument as well.
+            stream_config = dict(config)
+            stream_config.pop("messages", None)
+
+            return self._generate_stream(messages, **stream_config)
 
         with self._get_model_lock():
             model = self._model

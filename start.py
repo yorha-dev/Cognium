@@ -5,6 +5,7 @@ import socket
 import subprocess  # nosec B404
 import threading
 import time
+from importlib.util import find_spec
 
 from install import check_system, error, install, install_frontend, message, success
 
@@ -15,12 +16,9 @@ ARCH = pl.machine() if pl.machine() != "aarch64" else "arm64"
 
 def _load_env_file(path: str) -> None:
     """Load .env without requiring python-dotenv on first run."""
-    try:
+    if find_spec("dotenv") is not None:
         from dotenv import load_dotenv
-    except ImportError:
-        load_dotenv = None
 
-    if load_dotenv is not None:
         load_dotenv(path)
         return
 

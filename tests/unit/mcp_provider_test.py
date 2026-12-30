@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -99,6 +100,7 @@ class TestMCPClientProvider:
     @pytest.mark.asyncio
     async def test_call_tool_removes_server_prefix(self, provider):
         response = MagicMock()
+        response.is_error = False
         response.structured_content = {"result": "file content"}
 
         client = MagicMock()
@@ -115,7 +117,11 @@ class TestMCPClientProvider:
 
             result = await provider.call_tool("filesystem_read_file", {"path": "/tmp/file.txt"})
 
-        client.call_tool.assert_awaited_once_with("read_file", {"path": "/tmp/file.txt"})
+        client.call_tool.assert_awaited_once_with(
+            "read_file",
+            {"path": "/tmp/file.txt"},
+            read_timeout_seconds=provider._timeout,
+        )
 
         parsed = json.loads(result)
         assert parsed["content"] == "file content"
@@ -124,6 +130,7 @@ class TestMCPClientProvider:
     @pytest.mark.asyncio
     async def test_call_tool_accepts_unprefixed_name(self, provider):
         response = MagicMock()
+        response.is_error = False
         response.structured_content = {"result": "ok"}
 
         client = MagicMock()
@@ -137,7 +144,11 @@ class TestMCPClientProvider:
         ):
             await provider.call_tool("read_file", {})
 
-        client.call_tool.assert_awaited_once_with("read_file", {})
+        client.call_tool.assert_awaited_once_with(
+            "read_file",
+            {},
+            read_timeout_seconds=provider._timeout,
+        )
 
 
 class TestMCPClientRegistry:
@@ -186,7 +197,10 @@ class TestMCPClientRegistry:
             await registry.warmup()
 
         provider_cls.assert_called_once_with(
-            name="filesystem", command="python", server_script="server.py"
+            name="filesystem",
+            command="python",
+            server_script="server.py",
+            timeout=module._mcp_timeout(),
         )
         provider.initialize.assert_awaited_once()
         assert registry.providers == [provider]
@@ -220,7 +234,7 @@ class TestMCPClientRegistry:
         assert not registry.providers
 
     @pytest.mark.asyncio
-    async def test_raises_for_invalid_json(self, tmp_path):
+    async def test_invalid_json_disables_mcp_without_raising(self, tmp_path):
         registry = MCPClientRegistry()
         config_dir = tmp_path / "Config"
         config_dir.mkdir()
@@ -228,9 +242,16 @@ class TestMCPClientRegistry:
 
         with (
             patch.object(module, "PATH", (str(tmp_path), None)),
-            pytest.raises(json.JSONDecodeError),
+            patch.object(module, "ErrorHandler") as handler,
         ):
             await registry.warmup()
+
+        handler.return_value.register.assert_called_once()
+
+        kwargs = handler.return_value.register.call_args.kwargs
+
+        assert kwargs["code"] == "MCP_CONFIG_ERROR"
+        assert not registry.providers
 
     @pytest.mark.asyncio
     async def test_ignores_non_list_server_collection(self, tmp_path):
@@ -303,3 +324,96 @@ class TestMCPClientProviderContentFallback:
             await provider.call_tool("filesystem_read_file", {})
 
         stdio_client.assert_called_once_with(provider._server_params)
+
+
+class TestMCPClientProviderErrors:
+    @pytest.mark.asyncio
+    async def test_call_tool_raises_when_result_is_error(self, provider):
+        response = SimpleNamespace(
+            is_error=True,
+            structured_content=None,
+            content=[],
+        )
+
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.call_tool = AsyncMock(return_value=response)
+
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "stdio_client"),
+            pytest.raises(RuntimeError, match="returned an error"),
+        ):
+            await provider.call_tool("filesystem_read_file", {})
+
+    @pytest.mark.asyncio
+    async def test_call_tool_timeout_is_enforced(self):
+        provider = MCPClientProvider(
+            name="filesystem",
+            command="python",
+            server_script="server.py",
+            timeout=0.01,
+        )
+
+        async def slow_call(*args, **kwargs):
+            await asyncio.sleep(0.2)
+            return SimpleNamespace(is_error=False, structured_content={"result": "ok"})
+
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.call_tool = AsyncMock(side_effect=slow_call)
+
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "stdio_client"),
+            pytest.raises(TimeoutError),
+        ):
+            await provider.call_tool("filesystem_read_file", {})
+
+    @pytest.mark.asyncio
+    async def test_initialize_timeout_is_enforced(self):
+        provider = MCPClientProvider(
+            name="filesystem",
+            command="python",
+            server_script="server.py",
+            timeout=0.01,
+        )
+
+        async def slow_list(*args, **kwargs):
+            await asyncio.sleep(0.2)
+            return make_tools()
+
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.list_tools = AsyncMock(side_effect=slow_list)
+
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "stdio_client"),
+            pytest.raises(TimeoutError),
+        ):
+            await provider.initialize()
+
+    @pytest.mark.asyncio
+    async def test_client_receives_timeout(self, provider):
+        response = SimpleNamespace(
+            is_error=False,
+            structured_content={"result": "ok"},
+            content=None,
+        )
+
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.call_tool = AsyncMock(return_value=response)
+
+        with (
+            patch.object(module, "Client", return_value=client) as client_cls,
+            patch.object(module, "stdio_client"),
+        ):
+            await provider.call_tool("filesystem_read_file", {})
+
+        assert client_cls.call_args.kwargs["read_timeout_seconds"] == provider._timeout

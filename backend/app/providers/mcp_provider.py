@@ -1,16 +1,35 @@
+import asyncio
 import json
 import os
 import time
 import traceback
+from typing import Any
 
 from config import PATH
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+DEFAULT_MCP_TIMEOUT = 30.0
+
+
+def _mcp_timeout() -> float:
+    try:
+        timeout = float(os.getenv("MCP_TIMEOUT", str(DEFAULT_MCP_TIMEOUT)))
+    except (TypeError, ValueError):
+        return DEFAULT_MCP_TIMEOUT
+
+    return timeout if timeout > 0 else DEFAULT_MCP_TIMEOUT
+
 
 class MCPClientProvider:
-    def __init__(self, name: str, command: str, server_script: str):
+    def __init__(
+        self,
+        name: str,
+        command: str,
+        server_script: str,
+        timeout: float | None = None,
+    ):
         if not isinstance(name, str) or not name.strip():
             raise ValueError("MCP server name is required")
 
@@ -20,7 +39,8 @@ class MCPClientProvider:
         if not isinstance(server_script, str) or not server_script.strip():
             raise ValueError("MCP server script is required")
 
-        self._tools = None
+        self._tools: Any = None
+        self._timeout = _mcp_timeout() if timeout is None else timeout
         self._server_params = StdioServerParameters(
             command=command,
             args=[server_script],
@@ -28,8 +48,14 @@ class MCPClientProvider:
         self._server_name = name
 
     async def initialize(self):
-        async with Client(stdio_client(self._server_params)) as client:
-            self._tools = await client.list_tools()
+        async with Client(
+            stdio_client(self._server_params),
+            read_timeout_seconds=self._timeout,
+        ) as client:
+            self._tools = await asyncio.wait_for(
+                client.list_tools(),
+                timeout=self._timeout,
+            )
 
     @property
     def server_name(self) -> str:
@@ -83,10 +109,20 @@ class MCPClientProvider:
 
         real_name = tool_name[len(prefix) :] if tool_name.startswith(prefix) else tool_name
 
-        async with Client(stdio_client(self._server_params)) as client:
-            response = await client.call_tool(real_name, tool_args)
+        async with Client(
+            stdio_client(self._server_params),
+            read_timeout_seconds=self._timeout,
+        ) as client:
+            response = await asyncio.wait_for(
+                client.call_tool(
+                    real_name,
+                    tool_args,
+                    read_timeout_seconds=self._timeout,
+                ),
+                timeout=self._timeout,
+            )
 
-        if getattr(response, "isError", False):
+        if getattr(response, "is_error", False):
             raise RuntimeError(f"MCP tool '{tool_name}' returned an error")
 
         content = getattr(response, "structured_content", None)
@@ -130,6 +166,35 @@ class MCPClientRegistry:
     def providers(self) -> list[MCPClientProvider]:
         return self._providers
 
+    @staticmethod
+    def _load_config(config_path: str) -> dict:
+        try:
+            os.makedirs(os.path.dirname(config_path), exist_ok=True)
+
+            if not os.path.exists(config_path):
+                with open(config_path, "w", encoding="utf-8") as file:
+                    json.dump({"mcpServers": []}, file, indent=4)
+
+            with open(config_path, encoding="utf-8") as file:
+                config = json.load(file)
+
+            if not isinstance(config, dict):
+                raise ValueError("MCP config must be a JSON object")
+
+            return config
+        except (OSError, ValueError, json.JSONDecodeError) as err:
+            ErrorHandler().register(
+                category=ErrorCategory.INTERNAL,
+                severity=ErrorSeverity.ERROR,
+                code="MCP_CONFIG_ERROR",
+                detail=str(err),
+                description="Failed to load MCP configuration; MCP disabled.",
+                source="mcp_client",
+                traceback=traceback.format_exc(),
+            )
+
+            return {"mcpServers": []}
+
     async def warmup(self) -> None:
         config_path = os.path.join(
             PATH[0] if PATH[0] else PATH[1],
@@ -137,28 +202,7 @@ class MCPClientRegistry:
             "mcp_config.json",
         )
 
-        os.makedirs(os.path.dirname(config_path), exist_ok=True)
-
-        if not os.path.exists(config_path):
-            with open(config_path, "w", encoding="utf-8") as file:
-                json.dump({"mcpServers": []}, file, indent=4)
-
-        with open(config_path, encoding="utf-8") as file:
-            try:
-                config = json.load(file)
-            except json.JSONDecodeError as err:
-                ErrorHandler().register(
-                    category=ErrorCategory.INTERNAL,
-                    severity=ErrorSeverity.ERROR,
-                    code="WRITE_FILE_ERROR",
-                    detail=str(err),
-                    description="Failed to write MCP parameters into file.",
-                    source="mcp_client",
-                    traceback=traceback.format_exception(err),
-                )
-
-                raise
-
+        config = self._load_config(config_path)
         servers = config.get("mcpServers", [])
 
         if not isinstance(servers, list):
@@ -200,6 +244,7 @@ class MCPClientRegistry:
                 name=server_name,
                 command=command,
                 server_script=script,
+                timeout=_mcp_timeout(),
             )
 
             try:

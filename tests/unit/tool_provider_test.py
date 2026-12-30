@@ -193,7 +193,11 @@ class TestRagTool:
             ),
             patch.object(tool_provider, "AIRegistry") as registry,
             patch.object(tool_provider.db, "get_document_by_name", return_value=document),
-            patch.object(tool_provider.db, "get_chunks", return_value=[{"index": 0}]),
+            patch.object(
+                tool_provider.db,
+                "get_chunks",
+                return_value=[{"index": 0, "model": "embedding-model"}],
+            ),
             patch.object(tool_provider.db, "chunk_similarity_search", return_value=[]) as search,
         ):
             registry.return_value.get.return_value = embedder
@@ -214,7 +218,11 @@ class TestRagTool:
             patch.object(tool_provider, "AIRegistry") as registry,
             patch.object(tool_provider, "LlamacppProvider") as provider,
             patch.object(tool_provider.db, "get_document_by_name", return_value=document),
-            patch.object(tool_provider.db, "get_chunks", return_value=[{"index": 0}]),
+            patch.object(
+                tool_provider.db,
+                "get_chunks",
+                return_value=[{"index": 0, "model": "embedding-model"}],
+            ),
             patch.object(tool_provider.db, "chunk_similarity_search", return_value=[]),
         ):
             registry.return_value.get.return_value = embedder
@@ -369,7 +377,7 @@ class TestWebSearchTool:
         assert result["content"] == [{"title": "Result"}]
 
     def test_uses_default_max_results(self):
-        engine = MagicMock()
+        engine = MagicMock(spec=tool_provider.WebSearchProvider)
         engine.search.return_value = []
 
         with patch.object(tool_provider, "WebSearchRegistry") as registry:
@@ -519,3 +527,66 @@ class TestImageGenTool:
         image.save.assert_called_once_with(expected_path, format="PNG")
 
         assert create_document.call_args.kwargs["uri"] == expected_path
+
+
+class TestToolTimeouts:
+    def test_web_search_timeout_returns_structured_error(self, monkeypatch):
+        import time
+
+        engine = MagicMock(spec=tool_provider.WebSearchProvider)
+
+        def slow_search(*args, **kwargs):
+            time.sleep(0.2)
+            return []
+
+        engine.search.side_effect = slow_search
+
+        monkeypatch.setattr(tool_provider, "WEB_SEARCH_TIMEOUT", 0.01)
+
+        with (
+            patch.object(tool_provider, "WebSearchRegistry") as registry,
+            patch.object(tool_provider, "ErrorHandler") as handler,
+        ):
+            registry.return_value.get.return_value = engine
+
+            result = json.loads(tool_provider.WebSearchTool().exec(query="Cognium"))
+
+        assert result["content"] == "Web search timed out."
+        handler.return_value.register.assert_called_once()
+
+        kwargs = handler.return_value.register.call_args.kwargs
+
+        assert kwargs["code"] == "WEB_SEARCH_TIMEOUT"
+
+    def test_image_generation_timeout_returns_structured_error(self, monkeypatch):
+        import time
+
+        model = MagicMock()
+
+        def slow_generate(*args, **kwargs):
+            time.sleep(0.2)
+            return []
+
+        model.generate.side_effect = slow_generate
+
+        monkeypatch.setattr(tool_provider, "IMAGE_GENERATION_TIMEOUT", 0.01)
+
+        with (
+            patch.object(tool_provider, "AIRegistry") as registry,
+            patch.object(
+                tool_provider,
+                "check_cfg_file",
+                return_value={"diffusion_model": "model"},
+            ),
+            patch.object(tool_provider, "ErrorHandler") as handler,
+        ):
+            registry.return_value.get.return_value = model
+
+            result = json.loads(tool_provider.ImageGenTool().exec(prompt="A robot"))
+
+        assert result["content"] == "Image generation timed out."
+        handler.return_value.register.assert_called_once()
+
+        kwargs = handler.return_value.register.call_args.kwargs
+
+        assert kwargs["code"] == "IMAGE_GENERATION_TIMEOUT"

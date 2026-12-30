@@ -1,3 +1,4 @@
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -5,10 +6,18 @@ import secrets
 import time
 import traceback
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 import database as db
-from config import PATH, PLATFORM_SLASH, check_cfg_file
+from config import (
+    IMAGE_GENERATION_TIMEOUT,
+    PATH,
+    PLATFORM_SLASH,
+    WEB_SEARCH_TIMEOUT,
+    check_cfg_file,
+)
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from file_handlers.chunker import chunker
 from file_handlers.file_extractor import Extractor
@@ -17,6 +26,27 @@ from providers.ai_provider import AIRegistry
 from providers.llamacpp.llamacpp_provider import LlamacppProvider
 from providers.web_fetch_provider import WebFetchProvider, WebFetchRegistry
 from providers.web_search_provider import WebSearchProvider, WebSearchRegistry
+
+
+def _run_with_timeout(
+    func: Callable[..., Any],
+    timeout: float,
+    *args: Any,
+    **kwargs: Any,
+) -> Any:
+    if timeout <= 0:
+        return func(*args, **kwargs)
+
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(func, *args, **kwargs)
+
+    try:
+        return future.result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        future.cancel()
+        raise TimeoutError(f"Operation timed out after {timeout:.1f}s") from None
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
 class Tool(ABC):
@@ -472,7 +502,29 @@ class WebSearchTool(Tool):
             )
 
         try:
-            result = web_engine.search(query=query, max_results=max_results)
+            result = _run_with_timeout(
+                web_engine.search,
+                WEB_SEARCH_TIMEOUT,
+                query=query,
+                max_results=max_results,
+            )
+        except TimeoutError as err:
+            ErrorHandler().register(
+                category=ErrorCategory.NETWORK,
+                severity=ErrorSeverity.ERROR,
+                code="WEB_SEARCH_TIMEOUT",
+                detail=str(err),
+                description="Web search timed out.",
+                source="web_search_tool",
+                traceback=traceback.format_exc(),
+            )
+
+            return json.dumps(
+                {
+                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
+                    "content": "Web search timed out.",
+                }
+            )
         except Exception as err:
             ErrorHandler().register(
                 category=ErrorCategory.NETWORK,
@@ -725,7 +777,31 @@ class ImageGenTool(Tool):
             )
 
         try:
-            image = model.generate(diffusion_model, **generation_kwargs)
+            image = _run_with_timeout(
+                model.generate,
+                IMAGE_GENERATION_TIMEOUT,
+                diffusion_model,
+                **generation_kwargs,
+            )
+        except TimeoutError as err:
+            latency = time.perf_counter() - t_init
+
+            ErrorHandler().register(
+                category=ErrorCategory.INFERENCE,
+                severity=ErrorSeverity.ERROR,
+                code="IMAGE_GENERATION_TIMEOUT",
+                detail=str(err),
+                description="Image generation timed out.",
+                source="image_gen_tool",
+                traceback=traceback.format_exc(),
+            )
+
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": latency},
+                    "content": "Image generation timed out.",
+                }
+            )
         except Exception as err:
             latency = time.perf_counter() - t_init
 

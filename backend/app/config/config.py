@@ -126,6 +126,19 @@ except ValueError:
     EMBEDDING_DIM = 1024
 
 
+def _env_timeout(name: str, default: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+    return value if value > 0 else default
+
+
+WEB_SEARCH_TIMEOUT = _env_timeout("WEB_SEARCH_TIMEOUT", 20.0)
+IMAGE_GENERATION_TIMEOUT = _env_timeout("IMAGE_GENERATION_TIMEOUT", 300.0)
+
+
 class DbConfig:
     DB_HOST = os.getenv("DB_HOST", "localhost") or "localhost"
     DB_PORT = os.getenv("DB_PORT", "5432") or "5432"

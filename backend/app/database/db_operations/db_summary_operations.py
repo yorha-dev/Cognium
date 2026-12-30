@@ -1,6 +1,7 @@
 import traceback
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
 from database.db_conn import session_scope
@@ -15,6 +16,27 @@ def save_summary(document_id: int, text: str) -> Summary:
 
         try:
             session.commit()
+        except IntegrityError as e:
+            session.rollback()
+
+            existing = session.exec(
+                select(Summary).where(Summary.document_id == document_id)
+            ).one_or_none()
+
+            if existing is not None:
+                return existing
+
+            ErrorHandler().register(
+                category=ErrorCategory.DATABASE,
+                severity=ErrorSeverity.ERROR,
+                code="DATABASE_COMMIT_ERROR",
+                detail=str(e),
+                description="Failed to save summary",
+                source="save_summary",
+                traceback=traceback.format_exception(e),
+            )
+
+            raise
         except Exception as e:
             session.rollback()
 

@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 import secrets
+import threading
 import time
 import traceback
 from abc import ABC, abstractmethod
@@ -26,6 +27,14 @@ from providers.ai_provider import AIRegistry
 from providers.llamacpp.llamacpp_provider import LlamacppProvider
 from providers.web_fetch_provider import WebFetchProvider, WebFetchRegistry
 from providers.web_search_provider import WebSearchProvider, WebSearchRegistry
+
+_document_locks: dict[int, threading.RLock] = {}
+_document_locks_guard = threading.Lock()
+
+
+def _document_lock(document_id: int) -> threading.RLock:
+    with _document_locks_guard:
+        return _document_locks.setdefault(document_id, threading.RLock())
 
 
 def _run_with_timeout(
@@ -217,38 +226,42 @@ class RagTool(Tool):
                 }
             )
 
-        candidates = db.get_chunks(document_id)
+        with _document_lock(document_id):
+            candidates = db.get_chunks(document_id)
 
-        if candidates:
-            existing_models = {candidate.get("model") for candidate in candidates}
+            if candidates:
+                existing_models = {candidate.get("model") for candidate in candidates}
 
-            if existing_models != {emb_model_name}:
-                db.delete_chunks(document_id)
-                candidates = []
+                if existing_models != {emb_model_name}:
+                    db.delete_chunks(document_id)
+                    candidates = []
 
-        if not candidates:
-            file = Extractor.get(att.uri)
+            if not candidates:
+                file = Extractor.get(att.uri)
 
-            try:
-                section = file.get_section()
+                try:
+                    section = file.get_section()
 
-                for chunk in chunker(section):
-                    chunk.embedding = embedder.generate(emb_model_name, text=chunk.text)
+                    for chunk in chunker(section):
+                        chunk.embedding = embedder.generate(
+                            emb_model_name,
+                            text=chunk.text,
+                        )
 
-                    db.save_chunk(
-                        document_id=document_id,
-                        page=chunk.page,
-                        section=chunk.section,
-                        model=emb_model_name,
-                        index=chunk.index,
-                        text=chunk.text,
-                        embedding=chunk.embedding,
-                    )
-            except Exception:
-                db.delete_chunks(document_id)
-                raise
-            finally:
-                file.close()
+                        db.save_chunk(
+                            document_id=document_id,
+                            page=chunk.page,
+                            section=chunk.section,
+                            model=emb_model_name,
+                            index=chunk.index,
+                            text=chunk.text,
+                            embedding=chunk.embedding,
+                        )
+                except Exception:
+                    db.delete_chunks(document_id)
+                    raise
+                finally:
+                    file.close()
 
         # Generate the query embedding for search.
         query_emb = embedder.generate(emb_model_name, text=query)

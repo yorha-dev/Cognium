@@ -2,7 +2,7 @@ from typing import Optional
 
 from config import EMBEDDING_DIM
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Column
+from sqlalchemy import Column, UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -53,6 +53,8 @@ class Attachment(SQLModel, table=True):
 
 
 class Chunk(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("document_id", "index", name="uq_chunk_document_index"),)
+
     id: int | None = Field(default=None, primary_key=True)
     page: int | None
     section: int | None

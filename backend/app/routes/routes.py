@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import datetime
 import hashlib
 import json
 import logging
@@ -213,6 +214,23 @@ def _approx_tokens(text: str) -> int:
     return max(1, len(text.split()))
 
 
+async def _send_ws_error(ws: WebSocket, code: str, description: str):
+    await websocket_manager.send_json(
+        ws,
+        {
+            "type": "error",
+            "content": {
+                "category": "inference",
+                "severity": "error",
+                "code": code,
+                "description": description,
+                "source": "websocket",
+                "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+            },
+        },
+    )
+
+
 @router.get("/health")
 async def health():
     def check_database():
@@ -248,11 +266,11 @@ async def websocket(ws: WebSocket):
             # The event loop may already be shutting down.
             asyncio.run_coroutine_threadsafe(queue.put(value), loop)
 
-    def producer(context):
+    def producer(context, model_name):
         try:
             cfg = check_cfg_file()
 
-            stream = AgentExcutor().process(cfg.get("llm_model", ""), context, **cfg)
+            stream = AgentExcutor().process(model_name, context, **cfg)
 
             for chunk in stream:
                 if cancel_generation.is_set():
@@ -290,8 +308,45 @@ async def websocket(ws: WebSocket):
             cancel_generation.clear()
             attachments = [attachment.model_dump() for attachment in request.attachments]
 
-            chat = await asyncio.to_thread(db.get_chat, request.chat_id or 0)
-            new_chat = chat is None
+            cfg = await asyncio.to_thread(check_cfg_file)
+
+            model_name = (request.model or "").strip() or cfg.get("llm_model", "")
+
+            if not model_name:
+                await _send_ws_error(
+                    ws,
+                    "MODEL_NOT_CONFIGURED",
+                    "No LLM model is configured.",
+                )
+                continue
+
+            if request.model and not os.path.isdir(os.path.join(MODELS_PATH, "Text", model_name)):
+                await _send_ws_error(
+                    ws,
+                    "MODEL_NOT_FOUND",
+                    f"Model '{model_name}' was not found.",
+                )
+                continue
+
+            requested_chat_id = request.chat_id
+
+            if requested_chat_id is None or requested_chat_id == 0:
+                new_chat = True
+                chat = None
+            else:
+                new_chat = False
+                chat = await asyncio.to_thread(
+                    db.get_chat,
+                    requested_chat_id,
+                )
+
+                if chat is None:
+                    await _send_ws_error(
+                        ws,
+                        "CHAT_NOT_FOUND",
+                        f"Chat {requested_chat_id} was not found.",
+                    )
+                    continue
 
             if new_chat:
                 chat = await asyncio.to_thread(db.add_chat, request.content)
@@ -318,8 +373,6 @@ async def websocket(ws: WebSocket):
 
             if user_message is None:
                 raise RuntimeError("Failed to save user message")
-
-            cfg = await asyncio.to_thread(check_cfg_file)
 
             context = [{"role": "system", "content": cfg.get("sys_prt", "")}]
 
@@ -352,7 +405,11 @@ async def websocket(ws: WebSocket):
 
             await websocket_manager.send_json(ws, {"type": "content", "content": msg.model_dump()})
 
-            worker = threading.Thread(target=producer, args=(context,), daemon=True)
+            worker = threading.Thread(
+                target=producer,
+                args=(context, model_name),
+                daemon=True,
+            )
             worker.start()
 
             resp = ""
@@ -456,7 +513,7 @@ async def websocket(ws: WebSocket):
 
 @router.get("/uploads/{file_name}")
 async def get_file(file_name: str):
-    file = db.get_document_by_name(file_name)
+    file = await asyncio.to_thread(db.get_document_by_name, file_name)
 
     if file is None:
         raise HTTPException(
@@ -487,7 +544,17 @@ async def get_file(file_name: str):
 
 @router.get("/uploads")
 async def get_docs():
-    return db.get_documents()
+    documents = await asyncio.to_thread(db.get_documents)
+
+    return [
+        {
+            "id": document.id,
+            "name": document.name,
+            "size": document.size,
+            "timestamp": document.timestamp,
+        }
+        for document in documents
+    ]
 
 
 @router.post("/uploads")
@@ -630,7 +697,7 @@ async def delete_file(file_name: str = Body(..., embed=True)):
     if not isinstance(file_name, str) or not file_name.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file name")
 
-    file = db.get_document_by_name(file_name)
+    file = await asyncio.to_thread(db.get_document_by_name, file_name)
 
     if file is None:
         raise HTTPException(
@@ -642,7 +709,12 @@ async def delete_file(file_name: str = Body(..., embed=True)):
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Could not find file {file_name}"
         )
 
-    if not db.delete_document({"id": file.id}):
+    deleted = await asyncio.to_thread(
+        db.delete_document,
+        {"id": file.id},
+    )
+
+    if not deleted:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"File {file_name} could not be deleted",

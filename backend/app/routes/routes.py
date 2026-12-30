@@ -58,6 +58,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_UPLOAD_SIZE = 100 * 1024 * 1024
+MAX_TOTAL_UPLOAD_SIZE = 200 * 1024 * 1024
+MAX_UPLOAD_FILES = 5
 UPLOAD_CHUNK_SIZE = 1024 * 1024
 ALLOWED_UPLOAD_EXTENSIONS = frozenset(
     {".pdf", ".png", ".jpg", ".jpeg", ".mp4"} | {f".{extension}" for extension in TEXT_EXTENSIONS}
@@ -493,6 +495,13 @@ async def upload_files(data: list[UploadFile] = File(...)):
     uploads_path = os.path.join(get_data_path(), "Upload")
     os.makedirs(uploads_path, exist_ok=True)
     created_files: list[tuple[int, str]] = []
+    total_size = 0
+
+    if len(data) > MAX_UPLOAD_FILES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Upload at most {MAX_UPLOAD_FILES} files per request",
+        )
 
     def rollback_created_files():
         for document_id, file_path in reversed(created_files):
@@ -545,6 +554,14 @@ async def upload_files(data: list[UploadFile] = File(...)):
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST, detail=f"'{filename}' is empty"
                         )
+
+                    if total_size + size > MAX_TOTAL_UPLOAD_SIZE:
+                        raise HTTPException(
+                            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            detail="Total upload size exceeds the request limit",
+                        )
+
+                    total_size += size
 
                     existing = db.get_document_by_hash(digest.hexdigest())
 

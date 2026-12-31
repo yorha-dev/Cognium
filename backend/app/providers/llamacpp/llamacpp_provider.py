@@ -217,10 +217,16 @@ class LlamacppProvider(AIProvider):
                 _vision_image_cache.move_to_end(cache_key)
                 return cached
 
-        if stat.st_size > VISION_IMAGE_MAX_BYTES:
-            try:
-                with Image.open(img_path) as image:
-                    processed = ImageOps.exif_transpose(image)
+        try:
+            with Image.open(img_path) as image:
+                processed = ImageOps.exif_transpose(image)
+                needs_resize = (
+                    processed.width > VISION_IMAGE_MAX_DIMENSION
+                    or processed.height > VISION_IMAGE_MAX_DIMENSION
+                    or stat.st_size > VISION_IMAGE_MAX_BYTES
+                )
+
+                if needs_resize:
                     processed.thumbnail(
                         (VISION_IMAGE_MAX_DIMENSION, VISION_IMAGE_MAX_DIMENSION),
                         Image.Resampling.LANCZOS,
@@ -234,11 +240,11 @@ class LlamacppProvider(AIProvider):
                         processed.save(buffer, format="PNG")
 
                     image_bytes = buffer.getvalue()
-            except OSError as err:
-                raise ValueError(f"Failed to resize image: {err}") from err
-        else:
-            with open(img_path, "rb") as img:
-                image_bytes = img.read()
+                else:
+                    with open(img_path, "rb") as img:
+                        image_bytes = img.read()
+        except OSError as err:
+            raise ValueError(f"Failed to process image: {err}") from err
 
         b64_data = base64.b64encode(image_bytes).decode("utf-8")
         data_url = f"data:image/{mime_type};base64,{b64_data}"

@@ -164,3 +164,21 @@ def test_format_ctx_skips_history_images_by_default(provider):
     assert convert.call_count == 1
     assert messages[0]["content"][0]["type"] == "text"
     assert "<attachment>old.png</attachment>" in messages[0]["content"][0]["text"]
+
+
+def test_convert_image_resizes_large_dimensions_even_when_small(
+    tmp_path,
+    monkeypatch,
+):
+    image_path = make_png(tmp_path / "wide.png", size=(200, 50))
+
+    monkeypatch.setattr(llamacpp_module, "VISION_IMAGE_MAX_BYTES", 1024 * 1024)
+    monkeypatch.setattr(llamacpp_module, "VISION_IMAGE_MAX_DIMENSION", 100)
+
+    provider = LlamacppProvider()
+    result = provider._convert_img_2_base64(image_path)
+
+    encoded = result.split(",", 1)[1]
+    image = Image.open(io.BytesIO(base64.b64decode(encoded)))
+
+    assert max(image.size) <= 100

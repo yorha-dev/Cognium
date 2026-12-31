@@ -4,6 +4,7 @@ import ipaddress
 import json
 import socket
 import ssl
+import threading
 import zlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -16,6 +17,20 @@ MAX_CONTENT_LENGTH = 5 * 1024 * 1024
 MAX_REDIRECTS = 5
 FETCH_TIMEOUT = 15
 USER_AGENT = "Cognium/1.0 (+local assistant)"
+
+_ssl_context: ssl.SSLContext | None = None
+_ssl_context_lock = threading.Lock()
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    global _ssl_context
+
+    if _ssl_context is None:
+        with _ssl_context_lock:
+            if _ssl_context is None:
+                _ssl_context = ssl.create_default_context()
+
+    return _ssl_context
 
 
 def _parse_url(url: str):
@@ -185,7 +200,7 @@ class TrafilaturaWebFetch(WebFetchProvider):
                         hostname,
                         port,
                         FETCH_TIMEOUT,
-                        ssl.create_default_context(),
+                        _get_ssl_context(),
                     )
                 else:
                     connection = http_client.HTTPConnection(

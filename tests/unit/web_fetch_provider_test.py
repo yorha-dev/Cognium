@@ -126,3 +126,16 @@ def test_fetch_rejects_redirect_to_non_public_address(monkeypatch):
     assert result == "URL not permitted"
     assert resolution_count == 2
     assert https_connection.call_count == 1
+
+
+def test_ssl_context_is_cached(monkeypatch):
+    monkeypatch.setattr(module, "_ssl_context", None)
+
+    factory = MagicMock(return_value=object())
+    monkeypatch.setattr(module.ssl, "create_default_context", factory)
+
+    first = module._get_ssl_context()
+    second = module._get_ssl_context()
+
+    assert first is second
+    factory.assert_called_once()

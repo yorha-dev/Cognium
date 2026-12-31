@@ -135,7 +135,10 @@ def init_db():
             # short writers without the shared-cache table locks.
             sqlite_path = DbConfig.DB_SQLITE_PATH or os.path.join(get_data_path(), "cognium.sqlite")
 
-            os.makedirs(os.path.dirname(sqlite_path), exist_ok=True)
+            sqlite_dir = os.path.dirname(sqlite_path)
+
+            if sqlite_dir:
+                os.makedirs(sqlite_dir, exist_ok=True)
 
             eng = create_engine(
                 f"sqlite:///{sqlite_path}",

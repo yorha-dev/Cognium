@@ -80,6 +80,27 @@ def test_init_db_file_mode_does_not_serialize(monkeypatch, tmp_path):
     assert db_conn._sqlite_serialized is False
 
 
+def test_init_db_file_mode_accepts_path_without_directory(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+
+    monkeypatch.setattr(config.DbConfig, "DB_PERSISTENT", "false")
+    monkeypatch.setattr(config.DbConfig, "DB_ECHO", "false")
+    monkeypatch.setattr(config.DbConfig, "DB_SQLITE_MODE", "file")
+    monkeypatch.setattr(config.DbConfig, "DB_SQLITE_PATH", "cognium.sqlite")
+
+    engine = MagicMock()
+    engine_factory = MagicMock(return_value=engine)
+
+    monkeypatch.setattr(db_conn, "create_engine", engine_factory)
+    monkeypatch.setattr(db_conn, "event", MagicMock())
+    monkeypatch.setattr(db_conn.SQLModel.metadata, "create_all", MagicMock())
+
+    db_conn.init_db()
+
+    assert engine_factory.call_args.args[0].endswith("cognium.sqlite")
+    assert db_conn._sqlite_serialized is False
+
+
 def test_validate_vector_dimension_ignores_sqlite():
     engine, connection = make_engine("sqlite", [])
 

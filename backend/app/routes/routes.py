@@ -378,7 +378,15 @@ async def websocket(ws: WebSocket):
 
             msgs = await asyncio.to_thread(db.get_messages, chat_id)
 
-            for message in msgs or []:
+            try:
+                max_context_messages = int(cfg.get("max_context_messages", 20))
+            except (TypeError, ValueError):
+                max_context_messages = 20
+
+            max_context_messages = max(1, max_context_messages)
+            context_messages = (msgs or [])[-max_context_messages:]
+
+            for message in context_messages:
                 context.append(
                     {
                         "role": message["role"],

@@ -47,6 +47,8 @@ DEFAULT_CONFIG = {
     "tts_speed": 1.0,
     "tts_provider": "kitten",
     "memory_enabled": False,
+    "max_context_messages": 20,
+    "max_tool_response_chars": 4000,
 }
 
 

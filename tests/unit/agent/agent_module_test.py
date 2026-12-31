@@ -629,3 +629,34 @@ def test_process_yields_content_with_final_stop_chunk(executor, provider):
     result = list(executor.process("test-model", [{"role": "user", "content": "Hello"}]))
 
     assert [item.content for item in result] == ["Last answer"]
+
+
+def test_process_truncates_long_tool_response(executor, provider):
+    tool_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "Cognium"}})}
+    )
+    answer_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "answer", "parameters": {}})}
+    )
+
+    executor.decide = Mock(side_effect=[tool_decision, answer_decision])
+    executor.exec_tool = Mock(return_value=json.dumps({"content": "x" * 5000}))
+    provider.generate.return_value = iter([])
+
+    list(
+        executor.process(
+            "test-model",
+            [{"role": "user", "content": "Search"}],
+            max_tool_response_chars=100,
+        )
+    )
+
+    tool_messages = [
+        message
+        for message in executor.state.messages
+        if message.get("content", "").startswith("Tool response: ")
+    ]
+
+    assert len(tool_messages) == 1
+    assert tool_messages[0]["content"].endswith("... [truncated]")
+    assert len(tool_messages[0]["content"]) < 300

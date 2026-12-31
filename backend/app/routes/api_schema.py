@@ -43,6 +43,8 @@ class ConfigRequest(BaseModel):
     voice: str = Field(max_length=100)
     tts_speed: float = Field(ge=0.5, le=2.0)
     memory_enabled: bool = False
+    max_context_messages: int = Field(default=20, ge=1, le=200)
+    max_tool_response_chars: int = Field(default=4000, ge=100, le=100_000)
 
 
 class MCPConfigRequest(BaseModel):

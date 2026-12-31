@@ -230,6 +230,13 @@ class AgentExcutor:
 
         memory_enabled = bool(cfg.get("memory_enabled", False))
 
+        try:
+            max_tool_response_chars = int(cfg.get("max_tool_response_chars", 4000))
+        except (TypeError, ValueError):
+            max_tool_response_chars = 4000
+
+        max_tool_response_chars = max(100, max_tool_response_chars)
+
         while self.state.status == AgentStatus.RUNNING:
             if self.state.iteration >= MAX_REPETITIONS:
                 self.state.status = AgentStatus.COMPLETED
@@ -280,9 +287,20 @@ class AgentExcutor:
                         ):
                             att_names.append({"name": tool_content["image_name"]})
 
-                        # Add tool response class to handle different templates
+                        # Add tool response class to handle different templates.
+                        # Long outputs are truncated to protect the context window.
+                        tool_response_text = str(tool_content)
+
+                        if len(tool_response_text) > max_tool_response_chars:
+                            tool_response_text = (
+                                tool_response_text[:max_tool_response_chars] + "... [truncated]"
+                            )
+
                         self.state.messages.append(
-                            {"role": "assistant", "content": f"Tool response: {tool_content}"}
+                            {
+                                "role": "assistant",
+                                "content": f"Tool response: {tool_response_text}",
+                            }
                         )
 
             except Exception as err:

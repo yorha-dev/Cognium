@@ -97,12 +97,12 @@ def _create_vector_indexes(engine):
         "ON memory USING hnsw (embedding vector_cosine_ops)",
     )
 
-    try:
-        with engine.begin() as connection:
-            for statement in statements:
+    for statement in statements:
+        try:
+            with engine.begin() as connection:
                 connection.execute(text(statement))
-    except DBAPIError as err:
-        logger.warning("Failed to create vector indexes: %s", err)
+        except DBAPIError as err:
+            logger.warning("Failed to create vector index: %s", err)
 
 
 def init_db():

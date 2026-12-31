@@ -42,6 +42,7 @@ class ConfigRequest(BaseModel):
     tts_model: str = Field(max_length=255)
     voice: str = Field(max_length=100)
     tts_speed: float = Field(ge=0.5, le=2.0)
+    memory_enabled: bool = False
 
 
 class MCPConfigRequest(BaseModel):

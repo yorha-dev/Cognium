@@ -235,13 +235,22 @@ class TestAgentExecutorDecide:
         assert messages[1] == {"role": "user", "content": "Hello"}
 
     def test_decision_includes_memory_retrieval(self, executor, provider):
-        executor.decide("test-model")
+        executor.decide("test-model", memory_enabled=True)
 
         tools = provider.generate.call_args.kwargs["tools"]
 
         tool_names = [tool["function"]["name"] for tool in tools]
 
         assert "memory_retrieval" in tool_names
+
+    def test_decision_omits_memory_retrieval_when_disabled(self, executor, provider):
+        executor.decide("test-model")
+
+        tools = provider.generate.call_args.kwargs["tools"]
+
+        tool_names = [tool["function"]["name"] for tool in tools]
+
+        assert "memory_retrieval" not in tool_names
 
     def test_decision_includes_answer_tool(self, executor, provider):
         executor.decide("test-model")
@@ -376,7 +385,7 @@ class TestAgentExecutorProcess:
 
         provider.generate.return_value = iter(final_chunks)
 
-        result = list(executor.process("test-model", ctx))
+        result = list(executor.process("test-model", ctx, memory_enabled=True))
 
         assert "".join(item.content for item in result) == "Final answer."
 
@@ -384,6 +393,22 @@ class TestAgentExecutorProcess:
         assert executor.state.iteration == 0
 
         memory.decide_to_memorize.assert_called_once()
+        assert memory.decide_to_memorize.call_args.args[0][-1] == {
+            "role": "assistant",
+            "content": "Final answer.",
+        }
+
+    def test_process_skips_memory_when_disabled(self, executor, provider, memory):
+        decision = SimpleNamespace(
+            content={"content": json.dumps({"tool_name": "answer", "parameters": {}})}
+        )
+
+        executor.decide = Mock(return_value=decision)
+        provider.generate.return_value = iter([])
+
+        list(executor.process("test-model", [{"role": "user", "content": "Hello"}]))
+
+        memory.decide_to_memorize.assert_not_called()
 
     def test_process_executes_local_tool(self, executor, provider):
         ctx = [{"role": "user", "content": "Search something"}]
@@ -429,7 +454,13 @@ class TestAgentExecutorProcess:
 
         provider.generate.return_value = iter([])
 
-        list(executor.process("test-model", [{"role": "user", "content": "Hello"}]))
+        list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Hello"}],
+                memory_enabled=True,
+            )
+        )
 
         memory.memory_retrieval.assert_called_once_with(query="User preferences")
 
@@ -472,10 +503,16 @@ class TestAgentExecutorProcess:
             )
         )
 
-        provider.generate.return_value = iter([])
+        provider.generate.return_value = iter([SimpleNamespace(content="Answer", metadata={})])
 
         with patch.object(agent_module, "ErrorHandler") as handler:
-            list(executor.process("test-model", [{"role": "user", "content": "Hello"}]))
+            list(
+                executor.process(
+                    "test-model",
+                    [{"role": "user", "content": "Hello"}],
+                    memory_enabled=True,
+                )
+            )
 
             handler.return_value.register.assert_called_once()
 

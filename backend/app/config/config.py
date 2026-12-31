@@ -46,6 +46,7 @@ DEFAULT_CONFIG = {
     "voice": "",
     "tts_speed": 1.0,
     "tts_provider": "kitten",
+    "memory_enabled": False,
 }
 
 

@@ -139,32 +139,33 @@ class AgentExcutor:
             }
         )
 
-        tool_list.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": "memory_retrieval",
-                    "description": (
-                        "Retrieve relevant long-term memories. "
-                        "Use this to retrieve user information, preferences, "
-                        "projects, goals, and other persistent context."
-                    ),
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "query": {
-                                "type": "string",
-                                "description": (
-                                    "A semantic query describing the information "
-                                    "you want to retrieve from long-term memory."
-                                ),
-                            }
+        if cfg.get("memory_enabled", False):
+            tool_list.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "memory_retrieval",
+                        "description": (
+                            "Retrieve relevant long-term memories. "
+                            "Use this to retrieve user information, preferences, "
+                            "projects, goals, and other persistent context."
+                        ),
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "query": {
+                                    "type": "string",
+                                    "description": (
+                                        "A semantic query describing the information "
+                                        "you want to retrieve from long-term memory."
+                                    ),
+                                }
+                            },
                         },
+                        "required": ["query"],
                     },
-                    "required": ["query"],
-                },
-            }
-        )
+                }
+            )
 
         provider = self.provider
 
@@ -227,20 +228,7 @@ class AgentExcutor:
         self.state.status = AgentStatus.RUNNING
         self.state.iteration = 0
 
-        try:
-            self.memory.decide_to_memorize(self.state.messages, model_name, **cfg)
-        except Exception as err:
-            ErrorHandler().register(
-                category=ErrorCategory.INFERENCE,
-                severity=ErrorSeverity.ERROR,
-                code="INFERENCE_ERROR",
-                detail=str(err),
-                description="An error has occurred on memory module.",
-                source="decide_to_memorize",
-                traceback=traceback.format_exception(err),
-            )
-
-            print(f"\n\033[91m[MEMORY MODULE]\033[0m Error: {err}\n")
+        memory_enabled = bool(cfg.get("memory_enabled", False))
 
         while self.state.status == AgentStatus.RUNNING:
             if self.state.iteration >= MAX_REPETITIONS:
@@ -270,7 +258,15 @@ class AgentExcutor:
 
                     # Execute pseudo-tools here
                     if tool_name == "memory_retrieval":
-                        tool_response = self.memory.memory_retrieval(**tool_args)
+                        if memory_enabled:
+                            tool_response = self.memory.memory_retrieval(**tool_args)
+                        else:
+                            tool_response = json.dumps(
+                                {
+                                    "metadata": {},
+                                    "content": "Long-term memory is disabled.",
+                                }
+                            )
                     else:
                         tool_response = self.exec_tool(tool_name=tool_name, **tool_args)
 
@@ -316,6 +312,8 @@ class AgentExcutor:
             if provider is None:
                 raise RuntimeError("Text model provider is not registered")
 
+            final_answer_parts: list[str] = []
+
             try:
                 generator = self.answer(
                     provider, model_name=model_name, messages=self.state.messages, **cfg
@@ -323,10 +321,11 @@ class AgentExcutor:
 
                 for chunk in generator:
                     if chunk.content:
+                        final_answer_parts.append(chunk.content)
                         yield AgentResponse(content=chunk.content, attachments=list(att_names))
 
                     if chunk.metadata and chunk.metadata.get("finish_reason") == "stop":
-                        return
+                        break
             except Exception as err:
                 ErrorHandler().register(
                     category=ErrorCategory.INFERENCE,
@@ -339,3 +338,27 @@ class AgentExcutor:
                 )
 
                 self.state.status = AgentStatus.FAILED
+
+            if memory_enabled and self.state.status == AgentStatus.COMPLETED and final_answer_parts:
+                final_answer = "".join(final_answer_parts)
+
+                self.state.messages.append({"role": "assistant", "content": final_answer})
+
+                try:
+                    self.memory.decide_to_memorize(
+                        self.state.messages,
+                        model_name,
+                        **cfg,
+                    )
+                except Exception as err:
+                    ErrorHandler().register(
+                        category=ErrorCategory.INFERENCE,
+                        severity=ErrorSeverity.ERROR,
+                        code="INFERENCE_ERROR",
+                        detail=str(err),
+                        description="An error has occurred on memory module.",
+                        source="decide_to_memorize",
+                        traceback=traceback.format_exception(err),
+                    )
+
+                    print(f"\n\033[91m[MEMORY MODULE]\033[0m Error: {err}\n")

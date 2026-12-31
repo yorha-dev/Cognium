@@ -2,6 +2,7 @@ import contextlib
 import json
 import os
 import tempfile
+import threading
 from copy import deepcopy
 from platform import system
 from typing import Any
@@ -68,6 +69,24 @@ def get_config_path() -> str:
     return os.path.join(get_config_dir(), "config.json")
 
 
+_config_cache: tuple[str, int, int, dict] | None = None
+_config_cache_lock = threading.RLock()
+
+
+def _cache_config(cfg_path: str, config: dict) -> None:
+    global _config_cache
+
+    stat = os.stat(cfg_path)
+
+    with _config_cache_lock:
+        _config_cache = (
+            str(cfg_path),
+            stat.st_size,
+            stat.st_mtime_ns,
+            deepcopy(config),
+        )
+
+
 def write_cfg_file(config: dict) -> None:
     """Write config.json atomically to avoid readers seeing partial content."""
     cfg_dir = get_config_dir()
@@ -89,6 +108,8 @@ def write_cfg_file(config: dict) -> None:
 
 def check_cfg_file() -> dict:
     """Load config.json, creating/restoring the default config if needed."""
+    global _config_cache
+
     cfg_path = get_config_path()
     cfg_dir = get_config_dir()
     os.makedirs(cfg_dir, exist_ok=True)
@@ -96,9 +117,23 @@ def check_cfg_file() -> dict:
     if not os.path.isfile(cfg_path):
         config = deepcopy(DEFAULT_CONFIG)
         write_cfg_file(config)
+        _cache_config(cfg_path, config)
         return config
 
     try:
+        stat = os.stat(cfg_path)
+
+        with _config_cache_lock:
+            cached = _config_cache
+
+            if (
+                cached is not None
+                and cached[0] == str(cfg_path)
+                and cached[1] == stat.st_size
+                and cached[2] == stat.st_mtime_ns
+            ):
+                return deepcopy(cached[3])
+
         with open(cfg_path, encoding="UTF-8") as cfg_file:
             content = cfg_file.read().strip()
             parsed_config: Any = json.loads(content) if content else None
@@ -107,6 +142,8 @@ def check_cfg_file() -> dict:
 
         if not isinstance(config, dict):
             raise ValueError("config.json must contain a JSON object")
+
+        _cache_config(cfg_path, config)
 
         return config
     except (OSError, ValueError, json.JSONDecodeError):
@@ -118,8 +155,12 @@ def check_cfg_file() -> dict:
         except OSError:
             pass
 
+        with _config_cache_lock:
+            _config_cache = None
+
         config = deepcopy(DEFAULT_CONFIG)
         write_cfg_file(config)
+        _cache_config(cfg_path, config)
         return config
 
 

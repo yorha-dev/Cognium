@@ -18,6 +18,7 @@ from config import (
     PATH,
     PLATFORM_SLASH,
     SUMMARIZE_TIMEOUT,
+    TOOL_TIMEOUT_WORKERS,
     WEB_SEARCH_TIMEOUT,
     check_cfg_file,
 )
@@ -63,25 +64,45 @@ def _document_lock(document_id: int) -> threading.RLock:
         return _document_locks.setdefault(document_id, threading.RLock())
 
 
+_tool_timeout_executor: concurrent.futures.ThreadPoolExecutor | None = None
+_tool_timeout_executor_lock = threading.Lock()
+
+
+def _get_tool_timeout_executor() -> concurrent.futures.ThreadPoolExecutor:
+    global _tool_timeout_executor
+
+    with _tool_timeout_executor_lock:
+        if _tool_timeout_executor is None:
+            _tool_timeout_executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=TOOL_TIMEOUT_WORKERS,
+                thread_name_prefix="cognium-tool-timeout",
+            )
+
+        return _tool_timeout_executor
+
+
 def _run_with_timeout(
     func: Callable[..., Any],
     timeout: float,
     *args: Any,
+    cancel_event: threading.Event | None = None,
     **kwargs: Any,
 ) -> Any:
     if timeout <= 0:
         return func(*args, **kwargs)
 
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    if cancel_event is None:
+        cancel_event = threading.Event()
+
+    executor = _get_tool_timeout_executor()
     future = executor.submit(func, *args, **kwargs)
 
     try:
         return future.result(timeout=timeout)
     except concurrent.futures.TimeoutError:
+        cancel_event.set()
         future.cancel()
         raise TimeoutError(f"Operation timed out after {timeout:.1f}s") from None
-    finally:
-        executor.shutdown(wait=False, cancel_futures=True)
 
 
 class Tool(ABC):
@@ -844,11 +865,14 @@ class ImageGenTool(Tool):
                 }
             )
 
+        cancel_event = threading.Event()
+
         generation_kwargs = {
             "prompt": prompt,
             "negative_prompt": negative_prompt,
             "width": width,
             "height": height,
+            "cancel_event": cancel_event,
         }
 
         if model is None:
@@ -869,12 +893,14 @@ class ImageGenTool(Tool):
                 }
             )
 
+        def generate_image():
+            return model.generate(diffusion_model, **generation_kwargs)
+
         try:
             image = _run_with_timeout(
-                model.generate,
+                generate_image,
                 IMAGE_GENERATION_TIMEOUT,
-                diffusion_model,
-                **generation_kwargs,
+                cancel_event=cancel_event,
             )
         except TimeoutError as err:
             latency = time.perf_counter() - t_init

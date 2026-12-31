@@ -57,6 +57,13 @@ class SDCppProvider(AIProvider):
     @override
     def generate(self, model_name: str, **config) -> list:
         self.load_model(model_name, **config)
+        cancel_event = config.get("cancel_event")
+
+        def progress_callback(step: int, steps: int, elapsed: float) -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Image generation cancelled")
+
+            self._generation_status(step, steps, elapsed)
 
         with self._get_model_lock():
             model = self._model
@@ -65,7 +72,7 @@ class SDCppProvider(AIProvider):
                 raise RuntimeError("Model not loaded")
 
             output = model.generate_image(
-                progress_callback=self._generation_status,
+                progress_callback=progress_callback,
                 preview_interval=2,
                 prompt=config.get("prompt"),
                 negative_prompt=config.get("negative_prompt", ""),

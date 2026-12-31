@@ -1,8 +1,18 @@
-from config import CONSTRAINT, DbConfig
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, create_engine
+import contextlib
+import threading
+from collections.abc import Iterator
+from urllib.parse import quote_plus
+from uuid import uuid4
+
+from config import CONSTRAINT, EMBEDDING_DIM, DbConfig
+from sqlalchemy import event, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.pool import QueuePool
+from sqlmodel import Session, SQLModel, create_engine
 
 _engine = None
+_db_lock = threading.RLock()
+
 
 def get_engine():
     global _engine
@@ -12,26 +22,113 @@ def get_engine():
 
     return _engine
 
+
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    cursor = dbapi_connection.cursor()
+
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
+def _validate_vector_dimension(engine):
+    if engine.dialect.name != "postgresql":
+        return
+
+    query = text(
+        """
+        SELECT a.atttypmod
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        WHERE c.relname IN ('chunk', 'memory')
+          AND a.attname = 'embedding'
+          AND a.attnum > 0
+        """
+    )
+
+    with engine.connect() as connection:
+        rows = connection.execute(query).all()
+
+    for row in rows:
+        typmod = row[0]
+
+        if typmod is None or typmod == -1:
+            continue
+
+        if typmod != EMBEDDING_DIM:
+            raise RuntimeError(
+                f"Embedding dimension mismatch: database uses {typmod}, "
+                f"but EMBEDDING_DIM is {EMBEDDING_DIM}. Recreate the database "
+                "or migrate the embedding columns."
+            )
+
+
 def init_db():
-    echo = bool(DbConfig.DB_ECHO and DbConfig.DB_ECHO in CONSTRAINT)
-    if DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT:
+    echo = bool(DbConfig.DB_ECHO and DbConfig.DB_ECHO.strip().lower() in CONSTRAINT)
+    persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
+
+    if persistent:
         url = (
             f"postgresql+psycopg://"
-            f"{DbConfig.DB_USER}:{DbConfig.DB_PASSWORD}"
+            f"{quote_plus(DbConfig.DB_USER)}:"
+            f"{quote_plus(DbConfig.DB_PASSWORD)}"
             f"@{DbConfig.DB_HOST}:{DbConfig.DB_PORT}"
             f"/{DbConfig.DB_NAME}"
         )
         eng = create_engine(url, echo=echo)
+
+        # pgvector types require the extension to exist before create_all.
+        try:
+            with eng.begin() as connection:
+                connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        except DBAPIError as err:
+            raise RuntimeError(
+                "Failed to create the pgvector extension. Grant the database "
+                "user permission to create extensions or create it manually "
+                "with: CREATE EXTENSION IF NOT EXISTS vector;"
+            ) from err
     else:
+        # Use a named shared-cache in-memory database. Access is serialized by
+        # session_scope() because SQLite shared-cache table locks are not
+        # resolved by the connection busy timeout.
+        database_name = f"cognium-{uuid4().hex}"
         eng = create_engine(
-            "sqlite://",
+            f"sqlite:///file:{database_name}?mode=memory&cache=shared&uri=true",
             connect_args={
-                'check_same_thread': False,
+                "check_same_thread": False,
+                "timeout": 30,
             },
-            poolclass=StaticPool,
-            echo=echo
+            poolclass=QueuePool,
+            pool_size=5,
+            max_overflow=0,
+            pool_timeout=30,
+            echo=echo,
         )
+
+        event.listen(eng, "connect", _set_sqlite_pragma)
 
     SQLModel.metadata.create_all(eng)
 
+    if persistent:
+        _validate_vector_dimension(eng)
+
     return eng
+
+
+@contextlib.contextmanager
+def session_scope() -> Iterator[Session]:
+    """Provide a transactional session.
+
+    SQLite shared-cache connections can raise ``database table is locked``
+    when multiple threads write concurrently. Serializing SQLite sessions
+    keeps the in-memory mode reliable; PostgreSQL keeps normal concurrency.
+    """
+    engine = get_engine()
+
+    if engine.dialect.name == "sqlite":
+        with _db_lock, Session(engine) as session:
+            yield session
+    else:
+        with Session(engine) as session:
+            yield session

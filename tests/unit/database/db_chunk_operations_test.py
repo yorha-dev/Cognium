@@ -13,10 +13,9 @@ def session():
 
 @pytest.fixture
 def db_session(session):
-    with patch.object(operations, "get_engine", return_value=MagicMock()), \
-         patch.object(operations, "Session") as session_cls:
-        session_cls.return_value.__enter__.return_value = session
-        session_cls.return_value.__exit__.return_value = False
+    with patch.object(operations, "session_scope") as session_scope:
+        session_scope.return_value.__enter__.return_value = session
+        session_scope.return_value.__exit__.return_value = False
         yield session
 
 
@@ -28,7 +27,7 @@ def make_chunk(index, embedding, text=None):
         "id": index,
         "index": index,
         "embedding": embedding,
-        "text": text or f"chunk-{index}"
+        "text": text or f"chunk-{index}",
     }
     return chunk
 
@@ -49,7 +48,7 @@ class TestSaveChunk:
                 model="embedding-model",
                 index=1,
                 text="content",
-                embedding=[0.1, 0.2]
+                embedding=[0.1, 0.2],
             )
 
         assert chunk.document is document
@@ -61,18 +60,20 @@ class TestSaveChunk:
         db_session.commit.side_effect = RuntimeError("Commit failed")
         db_session.exec.return_value.one.return_value = MagicMock()
 
-        with patch.object(operations, "Chunk"), \
-             patch.object(operations, "ErrorHandler") as handler:
-            with pytest.raises(Exception):
-                operations.save_chunk(
-                    document_id=10,
-                    page=0,
-                    section=0,
-                    model="model",
-                    index=0,
-                    text="content",
-                    embedding=[0.1]
-                )
+        with (
+            patch.object(operations, "Chunk"),
+            patch.object(operations, "ErrorHandler") as handler,
+            pytest.raises(RuntimeError),
+        ):
+            operations.save_chunk(
+                document_id=10,
+                page=0,
+                section=0,
+                model="model",
+                index=0,
+                text="content",
+                embedding=[0.1],
+            )
 
         db_session.rollback.assert_called_once()
         handler.return_value.register.assert_called_once()
@@ -101,10 +102,7 @@ class TestGetChunk:
 
 class TestGetChunks:
     def test_returns_all_document_chunks(self, db_session):
-        chunks = [
-            make_chunk(0, [0.1, 0.2]),
-            make_chunk(1, [0.3, 0.4])
-        ]
+        chunks = [make_chunk(0, [0.1, 0.2]), make_chunk(1, [0.3, 0.4])]
         db_session.exec.return_value.all.return_value = chunks
 
         result = operations.get_chunks(10)
@@ -119,35 +117,23 @@ class TestGetChunks:
 
 class TestChunkSimilaritySearch:
     def test_ranks_chunks_by_cosine_similarity(self, db_session):
-        chunks = [
-            make_chunk(0, [1.0, 0.0]),
-            make_chunk(1, [0.0, 1.0]),
-            make_chunk(2, [0.8, 0.2])
-        ]
+        chunks = [make_chunk(0, [1.0, 0.0]), make_chunk(1, [0.0, 1.0]), make_chunk(2, [0.8, 0.2])]
         db_session.exec.return_value.all.return_value = chunks
 
-        with patch.object(operations, "CONSTRAINT", ()), \
-             patch.object(operations.DbConfig, "DB_PERSISTENT", "true"):
-            result = operations.chunk_similarity_search(
-                10,
-                np.array([1.0, 0.0]),
-                top_k=2
-            )
+        with (
+            patch.object(operations, "CONSTRAINT", ()),
+            patch.object(operations.DbConfig, "DB_PERSISTENT", "true"),
+        ):
+            result = operations.chunk_similarity_search(10, np.array([1.0, 0.0]), top_k=2)
 
         assert [item["index"] for item in result] == [0, 2]
 
     def test_limits_number_of_results(self, db_session):
-        chunks = [
-            make_chunk(0, [1.0, 0.0]),
-            make_chunk(1, [0.0, 1.0]),
-            make_chunk(2, [0.8, 0.2])
-        ]
+        chunks = [make_chunk(0, [1.0, 0.0]), make_chunk(1, [0.0, 1.0]), make_chunk(2, [0.8, 0.2])]
         db_session.exec.return_value.all.return_value = chunks
 
         with patch.object(operations, "CONSTRAINT", ()):
-            result = operations.chunk_similarity_search(
-                10, [1.0, 0.0], top_k=1
-            )
+            result = operations.chunk_similarity_search(10, [1.0, 0.0], top_k=1)
 
         assert len(result) == 1
 
@@ -155,10 +141,10 @@ class TestChunkSimilaritySearch:
         chunks = [make_chunk(0, [1.0, 0.0])]
         db_session.exec.return_value.all.return_value = chunks
 
-        with patch.object(operations, "CONSTRAINT", ("true",)), \
-             patch.object(operations.DbConfig, "DB_PERSISTENT", "true"):
-            result = operations.chunk_similarity_search(
-                10, [1.0, 0.0], top_k=5
-            )
+        with (
+            patch.object(operations, "CONSTRAINT", ("true",)),
+            patch.object(operations.DbConfig, "DB_PERSISTENT", "true"),
+        ):
+            result = operations.chunk_similarity_search(10, [1.0, 0.0], top_k=5)
 
         assert result == [chunks[0].model_dump()]

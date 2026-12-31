@@ -5,6 +5,7 @@ from fastapi import WebSocket
 
 logger = logging.getLogger(__name__)
 
+
 class WebSocketManager:
     def __init__(self):
         self._connections: set[WebSocket] = set()
@@ -20,11 +21,7 @@ class WebSocketManager:
         self._connections.discard(ws)
         self._send_locks.pop(ws, None)
 
-    async def send_json(
-        self,
-        ws: WebSocket,
-        payload: dict
-    ) -> bool:
+    async def send_json(self, ws: WebSocket, payload: dict) -> bool:
         lock = self._send_locks.get(ws)
 
         if lock is None:
@@ -47,11 +44,8 @@ class WebSocketManager:
             return
 
         await asyncio.gather(
-            *(
-                self.send_json(ws, payload)
-                for ws in connections
-            ),
-            return_exceptions=True
+            *(self.send_json(ws, payload) for ws in connections), return_exceptions=True
         )
+
 
 websocket_manager = WebSocketManager()

@@ -1,3 +1,4 @@
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
@@ -9,49 +10,64 @@ class ModelResponse:
     content: Any
     metadata: dict | None = None
 
+
 class AIProvider(ABC):
-    _model_name = ''
-    _model_path = None
-    _model = None
+    _model_name: str = ""
+    _model_path: str | None = None
+    _model: Any = None
+    _load_failed = False
+
+    def _get_model_lock(self) -> threading.RLock:
+        lock = getattr(self, "_lock", None)
+
+        if lock is None:
+            lock = threading.RLock()
+            self._lock = lock
+
+        return lock
 
     @property
-    def name(self):
-        ...
+    def name(self) -> str:
+        raise NotImplementedError
 
     @property
     def model_name(self) -> str:
         return self._model_name
 
-    def get_model_path(self) -> str:
+    def get_model_path(self) -> str | None:
         return self._model_path
 
     def load_model(self, model_name: str, **config) -> None:
-        if self._model_name == model_name:
-            return
+        with self._get_model_lock():
+            if self._model_name == model_name and not self._load_failed:
+                return
 
-        self.dispose_model()
-        self._model_name = model_name
-        self._load(**config)
+            self.dispose_model()
+            self._model_name = model_name
+
+            try:
+                self._load(**config)
+            except Exception:
+                self._load_failed = True
+                self.dispose_model()
+                raise
 
     @abstractmethod
-    def _load(self, **config) -> None:
-        ...
+    def _load(self, **config) -> None: ...
 
     def dispose_model(self) -> None:
-        if self._model is not None:
-            del self._model
-            self._model = None
-            self._model_path = None
-            self._model_name = ''
+        self._model = None
+        self._model_path = None
+        self._model_name = ""
+        self._load_failed = False
 
     @abstractmethod
-    def generate(self, model_name: str, **config):
-        ...
+    def generate(self, model_name: str, **config): ...
 
 
 class AIRegistry:
     _instance = None
-    _providers = {}
+    _providers: dict[str, AIProvider] = {}
 
     def __new__(cls):
         if cls._instance is None:

@@ -1,6 +1,6 @@
-from unittest.mock import MagicMock, AsyncMock
-
 import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from backend.app.websocket_manager import WebSocketManager
@@ -50,10 +50,7 @@ async def test_connect_creates_send_lock(manager, websocket):
 
 
 @pytest.mark.asyncio
-async def test_connect_initializes_connection_only_after_accept(
-    manager,
-    websocket
-):
+async def test_connect_initializes_connection_only_after_accept(manager, websocket):
     """Test if connection initilization only occurs after accept"""
     websocket.accept.side_effect = RuntimeError("Accept failed")
 
@@ -192,10 +189,7 @@ async def test_send_json_serializes_concurrent_sends(manager, websocket):
         nonlocal active_sends, max_concurrent_sends
 
         active_sends += 1
-        max_concurrent_sends = max(
-            max_concurrent_sends,
-            active_sends
-        )
+        max_concurrent_sends = max(max_concurrent_sends, active_sends)
 
         await asyncio.sleep(0.01)
 
@@ -203,12 +197,7 @@ async def test_send_json_serializes_concurrent_sends(manager, websocket):
 
     websocket.send_json.side_effect = mock_send
 
-    results = await asyncio.gather(
-        *(
-            manager.send_json(websocket, {"id": i})
-            for i in range(5)
-        )
-    )
+    results = await asyncio.gather(*(manager.send_json(websocket, {"id": i}) for i in range(5)))
 
     assert all(results)
     assert max_concurrent_sends == 1

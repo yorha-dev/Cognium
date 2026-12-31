@@ -1,13 +1,13 @@
+import datetime
 import traceback
-
-from sqlalchemy.orm import selectinload
-from sqlmodel import Session, select
+from typing import cast
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
-from database.db_conn import get_engine
-from database.db_schema import Attachment, Chat, Message
+from sqlalchemy.orm import QueryableAttribute, selectinload
+from sqlmodel import select
 
-from .db_document_operations import get_document_by_name
+from database.db_conn import session_scope
+from database.db_schema import Attachment, Chat, Document, Message
 
 
 def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) -> Message | None:
@@ -15,30 +15,42 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
         id=None,
         role=role,
         content=content,
-        timestamp=None,
-        chat_id=chat_id
+        timestamp=datetime.datetime.now(datetime.UTC).isoformat(),
+        chat_id=chat_id,
     )
 
     msg.attachments = []
 
-    if attachments:
-        for att in attachments:
-            doc = get_document_by_name(att['name'])
-
-            if doc is None:
-                continue
-
-            msg.attachments.append(
-                Attachment(
-                    message_id=None,
-                    document_id=doc.id
-                )
-            )
-
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         result = session.exec(select(Chat).where(Chat.id == chat_id))
+        chat = result.one_or_none()
 
-        msg.chat = result.one()
+        if chat is None:
+            return None
+
+        if attachments:
+            seen = set()
+
+            for att in attachments:
+                name = att.get("name") if isinstance(att, dict) else None
+
+                if not name or name in seen:
+                    continue
+
+                seen.add(name)
+                doc = session.exec(select(Document).where(Document.name == name)).one_or_none()
+
+                if doc is None or doc.id is None:
+                    continue
+
+                msg.attachments.append(
+                    Attachment(
+                        message_id=None,  # type: ignore[arg-type]
+                        document_id=doc.id,
+                    )
+                )
+
+        msg.chat = chat
 
         session.add(msg)
 
@@ -54,7 +66,7 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
                 detail=str(e),
                 description="Failed to save message",
                 source="add_message",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -64,11 +76,13 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
         return msg if msg.id else None
 
 
-def update_message(chat_id: int, msg_id: int, role: str, content: str, attachments: list[dict]) -> Message | None:
-    with Session(get_engine()) as session:
-        msg = session.exec(select(Message).where(
-            Message.chat_id == chat_id, Message.id == msg_id
-        )).one_or_none()
+def update_message(
+    chat_id: int, msg_id: int, role: str, content: str, attachments: list[dict]
+) -> Message | None:
+    with session_scope() as session:
+        msg: Message | None = session.exec(
+            select(Message).where(Message.chat_id == chat_id, Message.id == msg_id)
+        ).one_or_none()
 
         if msg is None:
             return None
@@ -76,22 +90,55 @@ def update_message(chat_id: int, msg_id: int, role: str, content: str, attachmen
         msg.role = role
         msg.content = content
 
-        # Modify timestamp
-        # msg.timestamp = timestamp
+        msg.timestamp = datetime.datetime.now(datetime.UTC).isoformat()
 
-        if attachments:
+        if attachments is not None:
+            message_id = msg.id
+
+            if message_id is None:
+                return None
+
+            existing_attachments = {
+                attachment.document_id: attachment
+                for attachment in msg.attachments
+                if attachment.document_id is not None
+            }
+
+            desired_attachments: list[Document] = []
+            seen: set[str] = set()
+
             for att in attachments:
-                doc = get_document_by_name(att['name'])
+                name = att.get("name") if isinstance(att, dict) else None
 
-                if doc is None:
+                if not name or name in seen:
                     continue
 
-                msg.attachments.append(
-                    Attachment(
-                        message_id=msg.id,
-                        document_id=doc.id
+                seen.add(name)
+
+                doc = session.exec(select(Document).where(Document.name == name)).one_or_none()
+
+                if doc is None or doc.id is None:
+                    continue
+
+                desired_attachments.append(doc)
+
+            desired_ids = {doc.id for doc in desired_attachments if doc.id is not None}
+
+            for document_id, attachment in existing_attachments.items():
+                if document_id not in desired_ids:
+                    msg.attachments.remove(attachment)
+                    session.delete(attachment)
+
+            session.flush()
+
+            for doc in desired_attachments:
+                if doc.id is not None and doc.id not in existing_attachments:
+                    msg.attachments.append(
+                        Attachment(
+                            message_id=message_id,
+                            document_id=doc.id,
+                        )
                     )
-                )
 
         session.add(msg)
 
@@ -107,7 +154,7 @@ def update_message(chat_id: int, msg_id: int, role: str, content: str, attachmen
                 detail=str(e),
                 description="Failed to update message",
                 source="update_message",
-                traceback=traceback.format_exception(e)
+                traceback=traceback.format_exception(e),
             )
 
             raise
@@ -118,38 +165,47 @@ def update_message(chat_id: int, msg_id: int, role: str, content: str, attachmen
 
 
 def get_messages(chat_id: int) -> list[dict]:
-    with Session(get_engine()) as session:
+    with session_scope() as session:
         msg_obj_list = session.exec(
-            select(Message).where(
-                Message.chat_id == chat_id
-            ).options(
-                selectinload(Message.attachments)
-                .selectinload(Attachment.document)
+            select(Message)
+            .where(Message.chat_id == chat_id)
+            .order_by(Message.id)  # type: ignore[arg-type]
+            .options(
+                selectinload(cast(QueryableAttribute, Message.attachments)).selectinload(
+                    cast(QueryableAttribute, Attachment.document)
+                )
             )
         ).all()
 
-        return [{
-            'id': msg.id,
-            'role': msg.role,
-            'content': msg.content,
-            'timestamp': msg.timestamp,
-            'attachments': [
-                {
-                    'id': att.document.id,
-                    'name': att.document.name,
-                    'size': att.document.size,
-                    'uri': att.document.uri
-                } for att in msg.attachments
-            ]
-        } for msg in msg_obj_list]
+        return [
+            {
+                "id": msg.id,
+                "role": msg.role,
+                "content": msg.content,
+                "timestamp": msg.timestamp,
+                "attachments": [
+                    {
+                        "id": att.document.id,
+                        "name": att.document.name,
+                        "size": att.document.size,
+                        "uri": att.document.uri,
+                    }
+                    for att in msg.attachments
+                ],
+            }
+            for msg in msg_obj_list
+        ]
 
 
 def get_message(chat_id: int, msg_id: int):
-    with Session(get_engine()) as session:
-        msg = session.exec(
-            select(Message).where(
-                Message.chat_id == chat_id,
-                Message.id == msg_id
+    with session_scope() as session:
+        msg: Message | None = session.exec(
+            select(Message)
+            .where(Message.chat_id == chat_id, Message.id == msg_id)
+            .options(
+                selectinload(cast(QueryableAttribute, Message.attachments)).selectinload(
+                    cast(QueryableAttribute, Attachment.document)
+                )
             )
         ).one_or_none()
 

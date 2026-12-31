@@ -12,7 +12,7 @@ def mock_pdf_factory():
     def create_pdf(pages):
         mock_doc = MagicMock()
 
-        mock_doc.__iter__.return_value = iter(pages)
+        mock_doc.pages = MagicMock(side_effect=lambda *args, **kwargs: iter(pages))
         mock_doc.__len__.return_value = len(pages)
 
         return mock_doc
@@ -36,12 +36,14 @@ def test_init_success(mock_pdf_factory):
 
 def test_init_fail():
     """Test PdfExtractor initialization on fail case"""
-    with patch(
-        "backend.app.file_handlers.file_extractor.pymupdf.open",
-        side_effect=Exception("Failed to open file")
+    with (
+        patch(
+            "backend.app.file_handlers.file_extractor.pymupdf.open",
+            side_effect=Exception("Failed to open file"),
+        ),
+        pytest.raises(Exception, match="Failed to open file"),
     ):
-        with pytest.raises(Exception, match="Failed to open file"):
-            PdfExtractor("invalid_file.pdf")
+        PdfExtractor("invalid_file.pdf")
 
 
 def test_get_pages_empty_page(mock_pdf_factory):
@@ -89,10 +91,7 @@ def test_get_pages(mock_pdf_factory):
 
     mock_open.return_value = create_pdf([page1, page2])
 
-    expected_result = [
-        {"page": 1, "text": "Hello, world!"},
-        {"page": 2, "text": "Second page."}
-    ]
+    expected_result = [{"page": 1, "text": "Hello, world!"}, {"page": 2, "text": "Second page."}]
 
     extractor = PdfExtractor("mock_file.pdf")
     pages = extractor.get_pages()
@@ -125,11 +124,11 @@ def test_get_section(mock_pdf_factory):
     assert section.file_name == "mock_file.pdf"
     assert section.total_pages == 2
 
-    assert section.page == 0
+    assert section.page == 1
     assert section.section is None
     assert section.text == "Hello, world!"
 
-    assert sections[1].page == 1
+    assert sections[1].page == 2
     assert sections[1].text == "Second page."
 
 
@@ -166,6 +165,6 @@ def test_get_section_empty_page(mock_pdf_factory):
     assert section.file_name == file_name
     assert section.total_pages == 1
 
-    assert section.page == 0
+    assert section.page == 1
     assert section.section is None
     assert section.text == ""

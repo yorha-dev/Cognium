@@ -13,10 +13,9 @@ def session():
 
 @pytest.fixture
 def session_context(session):
-    with patch.object(operations, "get_engine", return_value=MagicMock()), \
-         patch.object(operations, "Session") as session_cls:
-        session_cls.return_value.__enter__.return_value = session
-        session_cls.return_value.__exit__.return_value = False
+    with patch.object(operations, "session_scope") as session_scope:
+        session_scope.return_value.__enter__.return_value = session
+        session_scope.return_value.__exit__.return_value = False
         yield session
 
 
@@ -24,9 +23,7 @@ class TestAddChat:
     def test_creates_and_returns_chat(self, session_context, session):
         chat = Chat(id=1, title="Test")
 
-        session.add.side_effect = lambda obj: setattr(
-            session, "_added", obj
-        )
+        session.add.side_effect = lambda obj: setattr(session, "_added", obj)
         session._added = chat
         session.refresh.side_effect = lambda obj: None
 
@@ -41,10 +38,12 @@ class TestAddChat:
     def test_rolls_back_and_registers_commit_error(self, session_context):
         session_context.commit.side_effect = RuntimeError("Database failure")
 
-        with patch.object(operations, "Chat"), \
-             patch.object(operations, "ErrorHandler") as handler:
-            with pytest.raises(Exception):
-                operations.add_chat("Test")
+        with (
+            patch.object(operations, "Chat"),
+            patch.object(operations, "ErrorHandler") as handler,
+            pytest.raises(RuntimeError),
+        ):
+            operations.add_chat("Test")
 
         session_context.rollback.assert_called_once()
         handler.return_value.register.assert_called_once()
@@ -73,7 +72,7 @@ class TestUpdateChat:
 class TestDeleteChat:
     def test_deletes_existing_chat(self, session_context):
         chat = MagicMock()
-        session_context.exec.return_value.one.return_value = chat
+        session_context.exec.return_value.one_or_none.return_value = chat
         session_context.get.return_value = None
 
         result = operations.delete_chat(1)
@@ -83,7 +82,7 @@ class TestDeleteChat:
         assert result is True
 
     def test_returns_false_when_chat_remains(self, session_context):
-        session_context.exec.return_value.one.return_value = MagicMock()
+        session_context.exec.return_value.one_or_none.return_value = MagicMock()
         session_context.get.return_value = MagicMock()
 
         assert operations.delete_chat(1) is False

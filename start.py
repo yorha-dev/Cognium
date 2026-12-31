@@ -2,19 +2,48 @@ import os
 import platform as pl
 import signal
 import socket
-import subprocess
+import subprocess  # nosec B404
 import threading
 import time
-
-from dotenv import load_dotenv
+from importlib.util import find_spec
 
 from install import check_system, error, install, install_frontend, message, success
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PLATFORM = pl.system().lower()
-ARCH = pl.machine() if pl.machine() != 'aarch64' else 'arm64'
+ARCH = pl.machine() if pl.machine() != "aarch64" else "arm64"
 
-load_dotenv(os.path.join(ROOT, ".env"))
+
+def _load_env_file(path: str) -> None:
+    """Load .env without requiring python-dotenv on first run."""
+    if find_spec("dotenv") is not None:
+        from dotenv import load_dotenv
+
+        load_dotenv(path)
+        return
+
+    if not os.path.isfile(path):
+        return
+
+    with open(path, encoding="UTF-8") as envfile:
+        for line in envfile:
+            line = line.strip()
+
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                value = value[1:-1]
+
+            os.environ.setdefault(key, value)
+
+
+_load_env_file(os.path.join(ROOT, ".env"))
+
 
 def start_db():
     print(message("Initializing database..."))
@@ -22,18 +51,14 @@ def start_db():
     try:
         database = spawn(
             "Database",
-            [
-                'docker', 'compose', '-f',
-                'docker-compose.db.yml', 'up'
-            ],
+            ["docker", "compose", "-f", "docker-compose.db.yml", "up"],
             cwd=ROOT,
         )
 
         return database
     except Exception as err:
-        raise SystemExit(
-            error(f"Could not create database instance: {err}")
-        ) from err
+        raise SystemExit(error(f"Could not create database instance: {err}")) from err
+
 
 def start_backend(py_exe):
     print(message("Initalizing backend..."))
@@ -41,18 +66,17 @@ def start_backend(py_exe):
     try:
         backend = spawn(
             "Backend",
-            [py_exe, '-m', 'fastapi', 'run', 'init.py'],
-            cwd=os.path.join(ROOT, 'backend', 'app'),
+            [py_exe, "-m", "fastapi", "run", "init.py"],
+            cwd=os.path.join(ROOT, "backend", "app"),
         )
 
         return backend
     except Exception as err:
-        raise SystemExit(
-            error(f"Could not create backend instance: {err}")
-        ) from err
+        raise SystemExit(error(f"Could not create backend instance: {err}")) from err
+
 
 def spawn(name, args, cwd):
-    process = subprocess.Popen(
+    process = subprocess.Popen(  # nosec B603
         args,
         cwd=cwd,
         stdout=subprocess.PIPE,
@@ -68,19 +92,18 @@ def spawn(name, args, cwd):
 
     return process
 
+
 def pipe_reader(name, process) -> None:
     for line in process.stdout:
         print(f"[{success(name)}] {line}", end="")
+
 
 def wait_port(host, port, process, timeout=30) -> None:
     start = time.time()
 
     while time.time() - start < timeout:
-
         if process.poll() is not None:
-            raise RuntimeError(
-                error(f"Process terminated with code {process.returncode}")
-            )
+            raise RuntimeError(error(f"Process terminated with code {process.returncode}"))
 
         try:
             with socket.create_connection((host, port), timeout=1):
@@ -89,6 +112,7 @@ def wait_port(host, port, process, timeout=30) -> None:
             time.sleep(0.5)
 
     raise TimeoutError(error(f"Timed out waiting for {host}:{port}"))
+
 
 def main() -> None:
     check_system()
@@ -101,9 +125,9 @@ def main() -> None:
 
     python_venv = os.path.join(
         ROOT,
-        '.venv',
-        'Scripts' if PLATFORM == 'windows' else 'bin',
-        'python.exe' if PLATFORM == 'windows' else 'python'
+        ".venv",
+        "Scripts" if PLATFORM == "windows" else "bin",
+        "python.exe" if PLATFORM == "windows" else "python",
     )
 
     if not os.path.exists(python_venv):
@@ -111,40 +135,35 @@ def main() -> None:
 
         install()
 
-    index_path = os.path.join(ROOT, 'frontend', 'web', 'index.html')
+    index_path = os.path.join(ROOT, "frontend", "web", "index.html")
 
     if not os.path.exists(index_path):
         print(error("frontend not found."))
 
         install_frontend()
 
-    if os.getenv('DB_PERSISTENT', default='false').strip().lower() in ('1', 'y', 'yes', 'true'):
+    if os.getenv("DB_PERSISTENT", default="true").strip().lower() in ("1", "y", "yes", "true"):
         database = start_db()
 
         try:
-            port = int(os.getenv('DB_PORT', '5432'))
+            port = int(os.getenv("DB_PORT", "5432"))
             wait_port("127.0.0.1", port, database, timeout=120)
-        except TimeoutError as err:
+        except (TimeoutError, RuntimeError) as err:
             if database:
-                database.send_signal(
-                    signal.CTRL_BREAK_EVENT
-                    if PLATFORM == 'windows'
-                    else signal.SIGINT
-                )
+                database.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGINT))
 
             raise err
 
     backend = start_backend(python_venv)
 
     try:
-        wait_port('127.0.0.1', 8000, backend)
-    except TimeoutError as err:
+        wait_port("127.0.0.1", 8000, backend)
+    except (TimeoutError, RuntimeError) as err:
         if backend:
-            backend.send_signal(
-                signal.CTRL_BREAK_EVENT
-                if PLATFORM == 'windows'
-                else signal.SIGINT
-            )
+            backend.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGINT))
+
+        if database:
+            database.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGINT))
 
         raise err
 
@@ -157,20 +176,21 @@ def main() -> None:
         backend.wait()
 
     except KeyboardInterrupt:
-        print('Keyboard interruption. Aborting...')
+        print("Keyboard interruption. Aborting...")
 
-        if PLATFORM == 'windows':
+        if PLATFORM == "windows":
             if backend:
-                backend.send_signal(signal.CTRL_BREAK_EVENT)
+                backend.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGINT))
 
             if database:
-                database.send_signal(signal.CTRL_BREAK_EVENT)
+                database.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGINT))
         else:
             if backend:
                 backend.send_signal(signal.SIGINT)
 
             if database:
                 database.send_signal(signal.SIGINT)
+
 
 if __name__ == "__main__":
     main()

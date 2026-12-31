@@ -392,6 +392,14 @@ class TestAgentExecutorProcess:
         assert executor.state.status == AgentStatus.COMPLETED
         assert executor.state.iteration == 0
 
+        memory.decide_to_memorize.assert_not_called()
+
+        executor.memorize_final_answer(
+            "test-model",
+            "Final answer.",
+            memory_enabled=True,
+        )
+
         memory.decide_to_memorize.assert_called_once()
         assert memory.decide_to_memorize.call_args.args[0][-1] == {
             "role": "assistant",
@@ -505,13 +513,19 @@ class TestAgentExecutorProcess:
 
         provider.generate.return_value = iter([SimpleNamespace(content="Answer", metadata={})])
 
+        list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Hello"}],
+                memory_enabled=True,
+            )
+        )
+
         with patch.object(agent_module, "ErrorHandler") as handler:
-            list(
-                executor.process(
-                    "test-model",
-                    [{"role": "user", "content": "Hello"}],
-                    memory_enabled=True,
-                )
+            executor.memorize_final_answer(
+                "test-model",
+                "Answer",
+                memory_enabled=True,
             )
 
             handler.return_value.register.assert_called_once()

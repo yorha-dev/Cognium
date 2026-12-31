@@ -76,6 +76,13 @@ try:
         raise ValueError
 except ValueError:
     GENERATION_QUEUE_TIMEOUT = 5.0
+
+try:
+    GENERATION_POLL_TIMEOUT = float(os.getenv("GENERATION_POLL_TIMEOUT", "0.5"))
+    if GENERATION_POLL_TIMEOUT <= 0:
+        raise ValueError
+except ValueError:
+    GENERATION_POLL_TIMEOUT = 0.5
 ALLOWED_UPLOAD_EXTENSIONS = frozenset(
     {".pdf", ".png", ".jpg", ".jpeg", ".mp4"} | {f".{extension}" for extension in TEXT_EXTENSIONS}
 )
@@ -305,40 +312,40 @@ async def websocket(ws: WebSocket):
 
     await websocket_manager.connect(ws)
 
-    queue: asyncio.Queue = asyncio.Queue(maxsize=MAX_GENERATION_QUEUE_SIZE)
     loop = asyncio.get_running_loop()
-    cancel_generation = threading.Event()
+    request_cancel: threading.Event | None = None
 
-    def enqueue(value):
-        return _enqueue_generation(
-            queue,
-            loop,
-            value,
-            GENERATION_QUEUE_TIMEOUT,
-            cancel_generation,
-        )
+    def producer(
+        context,
+        model_name,
+        queue: asyncio.Queue,
+        cancel_generation: threading.Event,
+        generation_done: asyncio.Event,
+    ):
+        cfg = None
+        executor = None
+        final_parts: list[str] = []
 
-    def producer(context, model_name):
         try:
             cfg = check_cfg_file()
-
-            stream = AgentExcutor().process(model_name, context, **cfg)
+            executor = AgentExcutor()
+            stream = executor.process(model_name, context, **cfg)
 
             for chunk in stream:
                 if cancel_generation.is_set():
                     break
 
-                if not enqueue(chunk):
-                    break
+                if chunk.content:
+                    final_parts.append(chunk.content)
 
-            # The sentinel must always be attempted, even after cancellation,
-            # so a waiting consumer can leave the generation loop.
-            _enqueue_generation(
-                queue,
-                loop,
-                None,
-                GENERATION_QUEUE_TIMEOUT,
-            )
+                if not _enqueue_generation(
+                    queue,
+                    loop,
+                    chunk,
+                    GENERATION_QUEUE_TIMEOUT,
+                    cancel_generation,
+                ):
+                    break
         except Exception as err:
             ErrorHandler().register(
                 category=ErrorCategory.INFERENCE,
@@ -349,13 +356,25 @@ async def websocket(ws: WebSocket):
                 source="producer",
                 traceback=traceback.format_exc(),
             )
-
+        finally:
+            # The sentinel is best-effort; generation_done guarantees that the
+            # consumer can leave the loop even if the bounded queue drops it.
             _enqueue_generation(
                 queue,
                 loop,
                 None,
                 GENERATION_QUEUE_TIMEOUT,
             )
+
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(generation_done.set)
+
+            if executor is not None and cfg is not None and not cancel_generation.is_set():
+                executor.memorize_final_answer(
+                    model_name,
+                    "".join(final_parts),
+                    **cfg,
+                )
 
     try:
         while True:
@@ -367,10 +386,11 @@ async def websocket(ws: WebSocket):
                 await ws.close(code=status.WS_1003_UNSUPPORTED_DATA)
                 return
 
-            while not queue.empty():
-                queue.get_nowait()
+            queue: asyncio.Queue = asyncio.Queue(maxsize=MAX_GENERATION_QUEUE_SIZE)
+            cancel_generation = threading.Event()
+            generation_done = asyncio.Event()
+            request_cancel = cancel_generation
 
-            cancel_generation.clear()
             attachments = [attachment.model_dump() for attachment in request.attachments]
 
             cfg = await asyncio.to_thread(check_cfg_file)
@@ -385,7 +405,15 @@ async def websocket(ws: WebSocket):
                 )
                 continue
 
-            if request.model and not os.path.isdir(os.path.join(MODELS_PATH, "Text", model_name)):
+            if model_name != os.path.basename(model_name) or ".." in model_name:
+                await _send_ws_error(
+                    ws,
+                    "MODEL_INVALID",
+                    "Model name is invalid.",
+                )
+                continue
+
+            if not os.path.isdir(os.path.join(MODELS_PATH, "Text", model_name)):
                 await _send_ws_error(
                     ws,
                     "MODEL_NOT_FOUND",
@@ -480,7 +508,13 @@ async def websocket(ws: WebSocket):
 
             worker = threading.Thread(
                 target=producer,
-                args=(context, model_name),
+                args=(
+                    context,
+                    model_name,
+                    queue,
+                    cancel_generation,
+                    generation_done,
+                ),
                 daemon=True,
             )
             worker.start()
@@ -491,7 +525,19 @@ async def websocket(ws: WebSocket):
             start = time.perf_counter()
 
             while True:
-                piece = await queue.get()
+                try:
+                    piece = await asyncio.wait_for(
+                        queue.get(),
+                        timeout=GENERATION_POLL_TIMEOUT,
+                    )
+                except TimeoutError:
+                    if cancel_generation.is_set():
+                        break
+
+                    if generation_done.is_set() and queue.empty():
+                        break
+
+                    continue
 
                 if piece is None:
                     break
@@ -591,7 +637,9 @@ async def websocket(ws: WebSocket):
         )
 
     finally:
-        cancel_generation.set()
+        if request_cancel is not None:
+            request_cancel.set()
+
         websocket_manager.disconnect(ws)
 
 

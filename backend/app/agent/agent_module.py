@@ -330,8 +330,6 @@ class AgentExcutor:
             if provider is None:
                 raise RuntimeError("Text model provider is not registered")
 
-            final_answer_parts: list[str] = []
-
             try:
                 generator = self.answer(
                     provider, model_name=model_name, messages=self.state.messages, **cfg
@@ -339,7 +337,6 @@ class AgentExcutor:
 
                 for chunk in generator:
                     if chunk.content:
-                        final_answer_parts.append(chunk.content)
                         yield AgentResponse(content=chunk.content, attachments=list(att_names))
 
                     if chunk.metadata and chunk.metadata.get("finish_reason") == "stop":
@@ -357,26 +354,27 @@ class AgentExcutor:
 
                 self.state.status = AgentStatus.FAILED
 
-            if memory_enabled and self.state.status == AgentStatus.COMPLETED and final_answer_parts:
-                final_answer = "".join(final_answer_parts)
+    def memorize_final_answer(self, model_name: str, final_answer: str, **cfg) -> None:
+        if not cfg.get("memory_enabled", False) or not final_answer:
+            return
 
-                self.state.messages.append({"role": "assistant", "content": final_answer})
+        self.state.messages.append({"role": "assistant", "content": final_answer})
 
-                try:
-                    self.memory.decide_to_memorize(
-                        self.state.messages,
-                        model_name,
-                        **cfg,
-                    )
-                except Exception as err:
-                    ErrorHandler().register(
-                        category=ErrorCategory.INFERENCE,
-                        severity=ErrorSeverity.ERROR,
-                        code="INFERENCE_ERROR",
-                        detail=str(err),
-                        description="An error has occurred on memory module.",
-                        source="decide_to_memorize",
-                        traceback=traceback.format_exception(err),
-                    )
+        try:
+            self.memory.decide_to_memorize(
+                self.state.messages,
+                model_name,
+                **cfg,
+            )
+        except Exception as err:
+            ErrorHandler().register(
+                category=ErrorCategory.INFERENCE,
+                severity=ErrorSeverity.ERROR,
+                code="INFERENCE_ERROR",
+                detail=str(err),
+                description="An error has occurred on memory module.",
+                source="decide_to_memorize",
+                traceback=traceback.format_exception(err),
+            )
 
-                    print(f"\n\033[91m[MEMORY MODULE]\033[0m Error: {err}\n")
+            print(f"\n\033[91m[MEMORY MODULE]\033[0m Error: {err}\n")

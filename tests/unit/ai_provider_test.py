@@ -161,3 +161,17 @@ def test_dispose_model(ai_provider_mock):
     assert provider._model is None
     assert provider._model_path is None
     assert provider._model_name == ""
+
+
+def test_load_model_rejects_path_traversal(ai_provider_mock):
+    provider = ai_provider_mock()
+
+    with pytest.raises(ValueError, match="Invalid model name"):
+        provider.load_model("../model")
+
+
+def test_load_model_rejects_empty_name(ai_provider_mock):
+    provider = ai_provider_mock()
+
+    with pytest.raises(ValueError, match="Invalid model name"):
+        provider.load_model("")

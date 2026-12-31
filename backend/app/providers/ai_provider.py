@@ -1,3 +1,4 @@
+import os
 import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -38,6 +39,9 @@ class AIProvider(ABC):
         return self._model_path
 
     def load_model(self, model_name: str, **config) -> None:
+        if not model_name or model_name != os.path.basename(model_name) or ".." in model_name:
+            raise ValueError("Invalid model name")
+
         with self._get_model_lock():
             if self._model_name == model_name and not self._load_failed:
                 return

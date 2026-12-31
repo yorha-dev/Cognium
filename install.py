@@ -79,6 +79,8 @@ DB_USER='cognium'
 DB_PASSWORD='{secrets.token_urlsafe(32)}'
 DB_PERSISTENT='true'
 DB_ECHO='false'
+DB_SQLITE_MODE='memory'
+DB_SQLITE_PATH=''
 EMBEDDING_DIM='1024'
 """
 

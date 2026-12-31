@@ -156,3 +156,5 @@ class DbConfig:
 
     DB_PERSISTENT = os.getenv("DB_PERSISTENT", default="true") or "true"
     DB_ECHO = os.getenv("DB_ECHO", default="false") or "false"
+    DB_SQLITE_MODE = os.getenv("DB_SQLITE_MODE", default="memory") or "memory"
+    DB_SQLITE_PATH = os.getenv("DB_SQLITE_PATH") or None

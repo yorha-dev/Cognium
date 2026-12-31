@@ -107,8 +107,10 @@ The `DATA` directory is automatically created, but a custom path can be configur
 - **`DB_NAME`**: Database name. (Default is chat)
 - **`DB_USER`**: Database user. The installer generates `cognium` by default.
 - **`DB_PASSWORD`**: Database password. The installer generates a random password when creating a new `.env`.
-- **`DB_PERSISTENT`**: Enables persistent PostgreSQL storage. When disabled, the application uses in-memory SQLite. (Default is true)
+- **`DB_PERSISTENT`**: Enables persistent PostgreSQL storage. When disabled, the application uses SQLite. (Default is true)
 - **`DB_ECHO`**: Defines database log messages. (Default is false)
+- **`DB_SQLITE_MODE`**: SQLite mode when `DB_PERSISTENT` is false. Use `memory` for an in-memory database or `file` for a local SQLite file with WAL. (Default is memory)
+- **`DB_SQLITE_PATH`**: Optional path for the SQLite file when `DB_SQLITE_MODE=file`. (Default is `DATA/cognium.sqlite`)
 - **`EMBEDDING_DIM`**: Embedding vector dimension used by the database schema. It must match the selected embedding model. (Default is 1024)
 
 ## Requirements

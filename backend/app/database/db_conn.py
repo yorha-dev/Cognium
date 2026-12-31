@@ -1,11 +1,12 @@
 import contextlib
 import logging
+import os
 import threading
 from collections.abc import Iterator
 from urllib.parse import quote_plus
 from uuid import uuid4
 
-from config import CONSTRAINT, EMBEDDING_DIM, DbConfig
+from config import CONSTRAINT, EMBEDDING_DIM, DbConfig, get_data_path
 from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import QueuePool
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 _engine = None
 _db_lock = threading.RLock()
+_sqlite_serialized = False
 
 
 def get_engine():
@@ -30,6 +32,17 @@ def _set_sqlite_pragma(dbapi_connection, connection_record):
     cursor = dbapi_connection.cursor()
 
     try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
+def _set_sqlite_file_pragma(dbapi_connection, connection_record):
+    cursor = dbapi_connection.cursor()
+
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA foreign_keys=ON")
     finally:
         cursor.close()
@@ -88,10 +101,13 @@ def _create_vector_indexes(engine):
 
 
 def init_db():
+    global _sqlite_serialized
+
     echo = bool(DbConfig.DB_ECHO and DbConfig.DB_ECHO.strip().lower() in CONSTRAINT)
     persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
 
     if persistent:
+        _sqlite_serialized = False
         url = (
             f"postgresql+psycopg://"
             f"{quote_plus(DbConfig.DB_USER)}:"
@@ -112,24 +128,50 @@ def init_db():
                 "with: CREATE EXTENSION IF NOT EXISTS vector;"
             ) from err
     else:
-        # Use a named shared-cache in-memory database. Access is serialized by
-        # session_scope() because SQLite shared-cache table locks are not
-        # resolved by the connection busy timeout.
-        database_name = f"cognium-{uuid4().hex}"
-        eng = create_engine(
-            f"sqlite:///file:{database_name}?mode=memory&cache=shared&uri=true",
-            connect_args={
-                "check_same_thread": False,
-                "timeout": 30,
-            },
-            poolclass=QueuePool,
-            pool_size=5,
-            max_overflow=0,
-            pool_timeout=30,
-            echo=echo,
-        )
+        sqlite_mode = (DbConfig.DB_SQLITE_MODE or "memory").strip().lower()
 
-        event.listen(eng, "connect", _set_sqlite_pragma)
+        if sqlite_mode == "file":
+            # File-backed SQLite with WAL supports concurrent readers and
+            # short writers without the shared-cache table locks.
+            sqlite_path = DbConfig.DB_SQLITE_PATH or os.path.join(get_data_path(), "cognium.sqlite")
+
+            os.makedirs(os.path.dirname(sqlite_path), exist_ok=True)
+
+            eng = create_engine(
+                f"sqlite:///{sqlite_path}",
+                connect_args={
+                    "check_same_thread": False,
+                    "timeout": 30,
+                },
+                poolclass=QueuePool,
+                pool_size=5,
+                max_overflow=0,
+                pool_timeout=30,
+                echo=echo,
+            )
+
+            event.listen(eng, "connect", _set_sqlite_file_pragma)
+            _sqlite_serialized = False
+        else:
+            # Use a named shared-cache in-memory database. Access is serialized
+            # by session_scope() because SQLite shared-cache table locks are
+            # not resolved by the connection busy timeout.
+            database_name = f"cognium-{uuid4().hex}"
+            eng = create_engine(
+                f"sqlite:///file:{database_name}?mode=memory&cache=shared&uri=true",
+                connect_args={
+                    "check_same_thread": False,
+                    "timeout": 30,
+                },
+                poolclass=QueuePool,
+                pool_size=5,
+                max_overflow=0,
+                pool_timeout=30,
+                echo=echo,
+            )
+
+            event.listen(eng, "connect", _set_sqlite_pragma)
+            _sqlite_serialized = True
 
     SQLModel.metadata.create_all(eng)
 
@@ -145,12 +187,12 @@ def session_scope() -> Iterator[Session]:
     """Provide a transactional session.
 
     SQLite shared-cache connections can raise ``database table is locked``
-    when multiple threads write concurrently. Serializing SQLite sessions
-    keeps the in-memory mode reliable; PostgreSQL keeps normal concurrency.
+    when multiple threads write concurrently. The in-memory mode serializes
+    sessions; file-backed SQLite and PostgreSQL keep normal concurrency.
     """
     engine = get_engine()
 
-    if engine.dialect.name == "sqlite":
+    if _sqlite_serialized:
         with _db_lock, Session(engine) as session:
             yield session
     else:

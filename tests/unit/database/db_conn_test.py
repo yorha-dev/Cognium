@@ -34,6 +34,52 @@ def test_validate_vector_dimension_rejects_mismatch():
         db_conn._validate_vector_dimension(engine)
 
 
+def test_init_db_memory_mode_serializes_access(monkeypatch):
+    monkeypatch.setattr(config.DbConfig, "DB_PERSISTENT", "false")
+    monkeypatch.setattr(config.DbConfig, "DB_ECHO", "false")
+    monkeypatch.setattr(config.DbConfig, "DB_SQLITE_MODE", "memory")
+    monkeypatch.setattr(config.DbConfig, "DB_SQLITE_PATH", None)
+
+    engine = MagicMock()
+    engine_factory = MagicMock(return_value=engine)
+
+    monkeypatch.setattr(db_conn, "create_engine", engine_factory)
+    monkeypatch.setattr(db_conn, "event", MagicMock())
+    monkeypatch.setattr(db_conn.SQLModel.metadata, "create_all", MagicMock())
+
+    db_conn.init_db()
+
+    url = engine_factory.call_args.args[0]
+
+    assert "mode=memory" in url
+    assert "cache=shared" in url
+    assert db_conn._sqlite_serialized is True
+
+
+def test_init_db_file_mode_does_not_serialize(monkeypatch, tmp_path):
+    sqlite_path = tmp_path / "nested" / "cognium.sqlite"
+
+    monkeypatch.setattr(config.DbConfig, "DB_PERSISTENT", "false")
+    monkeypatch.setattr(config.DbConfig, "DB_ECHO", "false")
+    monkeypatch.setattr(config.DbConfig, "DB_SQLITE_MODE", "file")
+    monkeypatch.setattr(config.DbConfig, "DB_SQLITE_PATH", str(sqlite_path))
+
+    engine = MagicMock()
+    engine_factory = MagicMock(return_value=engine)
+
+    monkeypatch.setattr(db_conn, "create_engine", engine_factory)
+    monkeypatch.setattr(db_conn, "event", MagicMock())
+    monkeypatch.setattr(db_conn.SQLModel.metadata, "create_all", MagicMock())
+
+    db_conn.init_db()
+
+    url = engine_factory.call_args.args[0]
+
+    assert url.startswith("sqlite:///")
+    assert sqlite_path.parent.is_dir()
+    assert db_conn._sqlite_serialized is False
+
+
 def test_validate_vector_dimension_ignores_sqlite():
     engine, connection = make_engine("sqlite", [])
 

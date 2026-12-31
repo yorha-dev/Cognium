@@ -355,7 +355,11 @@ class AgentExcutor:
                 self.state.status = AgentStatus.FAILED
 
     def memorize_final_answer(self, model_name: str, final_answer: str, **cfg) -> None:
-        if not cfg.get("memory_enabled", False) or not final_answer:
+        if (
+            not cfg.get("memory_enabled", False)
+            or not final_answer
+            or self.state.status != AgentStatus.COMPLETED
+        ):
             return
 
         self.state.messages.append({"role": "assistant", "content": final_answer})

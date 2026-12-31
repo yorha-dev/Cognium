@@ -1,4 +1,5 @@
 import asyncio
+import concurrent.futures
 import contextlib
 import datetime
 import hashlib
@@ -62,6 +63,19 @@ MAX_UPLOAD_SIZE = 100 * 1024 * 1024
 MAX_TOTAL_UPLOAD_SIZE = 200 * 1024 * 1024
 MAX_UPLOAD_FILES = 5
 UPLOAD_CHUNK_SIZE = 1024 * 1024
+try:
+    MAX_GENERATION_QUEUE_SIZE = int(os.getenv("MAX_GENERATION_QUEUE_SIZE", "64"))
+    if MAX_GENERATION_QUEUE_SIZE <= 0:
+        raise ValueError
+except ValueError:
+    MAX_GENERATION_QUEUE_SIZE = 64
+
+try:
+    GENERATION_QUEUE_TIMEOUT = float(os.getenv("GENERATION_QUEUE_TIMEOUT", "5"))
+    if GENERATION_QUEUE_TIMEOUT <= 0:
+        raise ValueError
+except ValueError:
+    GENERATION_QUEUE_TIMEOUT = 5.0
 ALLOWED_UPLOAD_EXTENSIONS = frozenset(
     {".pdf", ".png", ".jpg", ".jpeg", ".mp4"} | {f".{extension}" for extension in TEXT_EXTENSIONS}
 )
@@ -214,6 +228,40 @@ def _approx_tokens(text: str) -> int:
     return max(1, len(text.split()))
 
 
+def _enqueue_generation(
+    queue: asyncio.Queue,
+    loop: asyncio.AbstractEventLoop,
+    value,
+    timeout: float,
+    cancel_event: threading.Event | None = None,
+) -> bool:
+    """Put a generation event into the bounded queue from a worker thread.
+
+    The queue itself is the wait queue: when it is full, the producer waits
+    for space instead of canceling the generation. Cancellation or timeout
+    stops the producer to avoid blocking on a consumer that is gone.
+    """
+    if value is not None and cancel_event is not None and cancel_event.is_set():
+        return False
+
+    future = None
+
+    try:
+        future = asyncio.run_coroutine_threadsafe(queue.put(value), loop)
+        future.result(timeout=timeout)
+        return True
+    except RuntimeError:
+        return False
+    except concurrent.futures.TimeoutError:
+        if future is not None:
+            future.cancel()
+
+        if cancel_event is not None:
+            cancel_event.set()
+
+        return False
+
+
 async def _send_ws_error(ws: WebSocket, code: str, description: str):
     await websocket_manager.send_json(
         ws,
@@ -257,14 +305,18 @@ async def websocket(ws: WebSocket):
 
     await websocket_manager.connect(ws)
 
-    queue: asyncio.Queue = asyncio.Queue()
+    queue: asyncio.Queue = asyncio.Queue(maxsize=MAX_GENERATION_QUEUE_SIZE)
     loop = asyncio.get_running_loop()
     cancel_generation = threading.Event()
 
     def enqueue(value):
-        with contextlib.suppress(RuntimeError):
-            # The event loop may already be shutting down.
-            asyncio.run_coroutine_threadsafe(queue.put(value), loop)
+        return _enqueue_generation(
+            queue,
+            loop,
+            value,
+            GENERATION_QUEUE_TIMEOUT,
+            cancel_generation,
+        )
 
     def producer(context, model_name):
         try:
@@ -276,9 +328,17 @@ async def websocket(ws: WebSocket):
                 if cancel_generation.is_set():
                     break
 
-                enqueue(chunk)
+                if not enqueue(chunk):
+                    break
 
-            enqueue(None)
+            # The sentinel must always be attempted, even after cancellation,
+            # so a waiting consumer can leave the generation loop.
+            _enqueue_generation(
+                queue,
+                loop,
+                None,
+                GENERATION_QUEUE_TIMEOUT,
+            )
         except Exception as err:
             ErrorHandler().register(
                 category=ErrorCategory.INFERENCE,
@@ -290,7 +350,12 @@ async def websocket(ws: WebSocket):
                 traceback=traceback.format_exc(),
             )
 
-            enqueue(None)
+            _enqueue_generation(
+                queue,
+                loop,
+                None,
+                GENERATION_QUEUE_TIMEOUT,
+            )
 
     try:
         while True:
@@ -458,6 +523,14 @@ async def websocket(ws: WebSocket):
                     if not sent:
                         cancel_generation.set()
                         break
+
+            # Release any producer waiting for queue space after cancellation
+            # or client disconnect.
+            while not queue.empty():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
 
             elapsed = time.perf_counter() - start
 

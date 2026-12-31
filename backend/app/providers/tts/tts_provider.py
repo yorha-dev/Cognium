@@ -12,6 +12,8 @@ import soundfile as sf
 from config import MODELS_PATH
 from kittentts import KittenTTS
 
+_kitten_tts_lock = threading.RLock()
+
 
 def markdown_to_tts(text: str) -> str:
     # Code blocks
@@ -118,13 +120,7 @@ class KittenttsProvider(TTSProvider):
     _cache_path = ""
 
     def _get_lock(self) -> threading.RLock:
-        lock = getattr(self, "_lock", None)
-
-        if lock is None:
-            lock = threading.RLock()
-            self._lock = lock
-
-        return lock
+        return _kitten_tts_lock
 
     def _get_or_create_model(self, model_name: str | None):
         if model_name not in self.models:

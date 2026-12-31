@@ -9,6 +9,8 @@ import numpy as np
 from config import MODELS_PATH
 from pywhispercpp.model import Model
 
+_whispercpp_lock = threading.RLock()
+
 
 class STTProvider(ABC):
     @property
@@ -45,14 +47,10 @@ class STTRegistry:
 class WhispercppProvider(STTProvider):
     _instance = None
     _models: dict[str, Any] = {}
-    _lock = None
 
     @classmethod
     def _get_lock(cls) -> threading.RLock:
-        if cls._lock is None:
-            cls._lock = threading.RLock()
-
-        return cls._lock
+        return _whispercpp_lock
 
     @staticmethod
     def _wav_to_float_array(data: bytes) -> np.ndarray:

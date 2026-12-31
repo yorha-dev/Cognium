@@ -91,6 +91,11 @@ def _cache_config(cfg_path: str, config: dict) -> None:
 
 def write_cfg_file(config: dict) -> None:
     """Write config.json atomically to avoid readers seeing partial content."""
+    global _config_cache
+
+    with _config_cache_lock:
+        _config_cache = None
+
     cfg_dir = get_config_dir()
     os.makedirs(cfg_dir, exist_ok=True)
 

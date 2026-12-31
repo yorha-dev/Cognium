@@ -1,3 +1,5 @@
+import threading
+import time
 from unittest.mock import MagicMock
 
 import config
@@ -107,3 +109,44 @@ def test_validate_vector_dimension_ignores_sqlite():
     db_conn._validate_vector_dimension(engine)
 
     connection.execute.assert_not_called()
+
+
+def test_get_engine_is_thread_safe(monkeypatch):
+    db_conn._engine = None
+
+    calls = 0
+    calls_lock = threading.Lock()
+
+    def init_db():
+        nonlocal calls
+
+        with calls_lock:
+            calls += 1
+
+        time.sleep(0.01)
+        return MagicMock()
+
+    monkeypatch.setattr(db_conn, "init_db", init_db)
+
+    engines = []
+    engines_lock = threading.Lock()
+
+    def get_engine():
+        engine = db_conn.get_engine()
+
+        with engines_lock:
+            engines.append(engine)
+
+    threads = [threading.Thread(target=get_engine) for _ in range(8)]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join(timeout=2)
+
+    db_conn._engine = None
+
+    assert calls == 1
+    assert len(engines) == 8
+    assert all(engine is engines[0] for engine in engines)

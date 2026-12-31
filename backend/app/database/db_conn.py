@@ -15,6 +15,7 @@ from sqlmodel import Session, SQLModel, create_engine
 logger = logging.getLogger(__name__)
 
 _engine = None
+_engine_lock = threading.Lock()
 _db_lock = threading.RLock()
 _sqlite_serialized = False
 
@@ -22,10 +23,14 @@ _sqlite_serialized = False
 def get_engine():
     global _engine
 
-    if _engine is None:
-        _engine = init_db()
+    if _engine is not None:
+        return _engine
 
-    return _engine
+    with _engine_lock:
+        if _engine is None:
+            _engine = init_db()
+
+        return _engine
 
 
 def _set_sqlite_pragma(dbapi_connection, connection_record):

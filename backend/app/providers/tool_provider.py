@@ -41,6 +41,7 @@ def _generate_text_with_timeout(
     messages: list[dict],
     max_tokens: int,
     timeout: float,
+    cancel_event: threading.Event | None = None,
 ) -> str:
     def generate():
         text = ""
@@ -50,13 +51,28 @@ def _generate_text_with_timeout(
             max_tokens=max_tokens,
         )
 
-        for stream_chunk in stream:
-            if stream_chunk.content:
-                text += stream_chunk.content
+        try:
+            for stream_chunk in stream:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+
+                if stream_chunk.content:
+                    text += stream_chunk.content
+        finally:
+            close = getattr(stream, "close", None)
+
+            if callable(close):
+                close()
 
         return text
 
-    return str(_run_with_timeout(generate, timeout))
+    return str(
+        _run_with_timeout(
+            generate,
+            timeout,
+            cancel_event=cancel_event,
+        )
+    )
 
 
 def _document_lock(document_id: int) -> threading.RLock:
@@ -481,6 +497,7 @@ class SummarizeTool(Tool):
         # Summarize (and extract key points) from bounded chunks using LLM.
         raw_summary = ""
         refined_summary = ""
+        cancel_event = threading.Event()
 
         file = Extractor.get(doc.uri)
 
@@ -494,11 +511,15 @@ class SummarizeTool(Tool):
                     [command, {"role": "user", "content": chunk.text}],
                     summary_max_tokens,
                     SUMMARIZE_TIMEOUT,
+                    cancel_event,
                 )
 
                 candidate = f"{raw_summary}{chunk_summary}\n"
 
                 if len(candidate) > max_summary_chars:
+                    if not raw_summary:
+                        raw_summary = chunk_summary[:max_summary_chars]
+
                     break
 
                 raw_summary = candidate
@@ -510,6 +531,7 @@ class SummarizeTool(Tool):
                 [command, {"role": "user", "content": raw_summary}],
                 summary_max_tokens,
                 SUMMARIZE_TIMEOUT,
+                cancel_event,
             )
 
             refined_summary += "\n"

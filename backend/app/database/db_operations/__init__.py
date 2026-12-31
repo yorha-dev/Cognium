@@ -15,6 +15,7 @@ from .db_document_operations import (
     get_document_by_name,
     get_documents,
     get_documents_by_msg_id,
+    get_documents_by_names,
     update_document,
 )
 from .db_memory_operations import create_memory, delete_memory, search_memory, update_memory

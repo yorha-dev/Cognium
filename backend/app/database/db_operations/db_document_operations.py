@@ -128,6 +128,23 @@ def get_document_by_name(name: str) -> Document | None:
         return result if result else None
 
 
+def get_documents_by_names(names: list[str]) -> list[Document]:
+    if not names:
+        return []
+
+    unique_names = list(dict.fromkeys(name for name in names if name))
+
+    if not unique_names:
+        return []
+
+    with session_scope() as session:
+        return list(
+            session.exec(
+                select(Document).where(Document.name.in_(unique_names))  # type: ignore[attr-defined]
+            ).all()
+        )
+
+
 def get_document_by_hash(doc_hash: str) -> Document | None:
     with session_scope() as session:
         result = session.exec(select(Document).where(Document.hash == doc_hash)).one_or_none()

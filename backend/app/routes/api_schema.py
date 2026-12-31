@@ -48,6 +48,7 @@ class ConfigRequest(BaseModel):
     max_summary_chunks: int = Field(default=50, ge=1, le=500)
     summary_max_tokens: int = Field(default=1024, ge=64, le=8192)
     max_summary_chars: int = Field(default=20000, ge=100, le=200_000)
+    vision_history_images: bool = False
 
 
 class MCPConfigRequest(BaseModel):

@@ -52,6 +52,7 @@ DEFAULT_CONFIG = {
     "max_summary_chunks": 50,
     "summary_max_tokens": 1024,
     "max_summary_chars": 20000,
+    "vision_history_images": False,
 }
 
 
@@ -144,6 +145,20 @@ def _env_timeout(name: str, default: float) -> float:
 WEB_SEARCH_TIMEOUT = _env_timeout("WEB_SEARCH_TIMEOUT", 20.0)
 IMAGE_GENERATION_TIMEOUT = _env_timeout("IMAGE_GENERATION_TIMEOUT", 300.0)
 SUMMARIZE_TIMEOUT = _env_timeout("SUMMARIZE_TIMEOUT", 120.0)
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+    return value if value > 0 else default
+
+
+VISION_IMAGE_MAX_BYTES = _env_int("VISION_IMAGE_MAX_BYTES", 4 * 1024 * 1024)
+VISION_IMAGE_MAX_DIMENSION = _env_int("VISION_IMAGE_MAX_DIMENSION", 1024)
+VISION_IMAGE_CACHE_SIZE = _env_int("VISION_IMAGE_CACHE_SIZE", 16)
 
 
 class DbConfig:

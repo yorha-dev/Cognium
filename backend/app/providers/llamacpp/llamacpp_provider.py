@@ -1,15 +1,29 @@
 import base64
+import io
 import os
+import threading
 import traceback
+from collections import OrderedDict
 from typing import override
 
 import llama_cpp.llama_chat_format as lcf
-from config import EMBEDDING_DIM, MODELS_PATH
-from database import get_document_by_name
+from config import (
+    EMBEDDING_DIM,
+    MODELS_PATH,
+    VISION_IMAGE_CACHE_SIZE,
+    VISION_IMAGE_MAX_BYTES,
+    VISION_IMAGE_MAX_DIMENSION,
+    check_cfg_file,
+)
+from database import get_documents_by_names
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from llama_cpp import Llama
+from PIL import Image, ImageOps
 
 from providers.ai_provider import AIProvider, ModelResponse
+
+_vision_image_cache: OrderedDict[tuple[str, int, int], str] = OrderedDict()
+_vision_image_cache_lock = threading.Lock()
 
 
 class LlamacppProvider(AIProvider):
@@ -118,8 +132,33 @@ class LlamacppProvider(AIProvider):
     def format_ctx(self, ctx) -> list:
         messages = []
         vision = self._supports_vision
+        cfg = check_cfg_file()
+        history_images = bool(cfg.get("vision_history_images", False))
 
-        for msg in ctx:
+        last_user_index = -1
+
+        for index, msg in enumerate(ctx):
+            if msg.get("role", "user") == "user":
+                last_user_index = index
+
+        image_names: list[str] = []
+
+        if vision:
+            for index, msg in enumerate(ctx):
+                if not (history_images or index == last_user_index):
+                    continue
+
+                for att in msg.get("attachments") or []:
+                    att_name = self._attachment_name(att)
+                    extension = att_name.rsplit(".", 1)[-1].lower()
+
+                    if extension in ("jpeg", "jpg", "png") and att_name not in image_names:
+                        image_names.append(att_name)
+
+        documents = get_documents_by_names(image_names)
+        documents_by_name = {document.name: document for document in documents}
+
+        for index, msg in enumerate(ctx):
             atts = msg.get("attachments") or []
             att_names = [self._attachment_name(att) for att in atts]
             att_names = [name for name in att_names if name]
@@ -128,20 +167,23 @@ class LlamacppProvider(AIProvider):
 
             if vision:
                 message = {"role": msg.get("role", "user"), "content": []}
+                include_images = history_images or index == last_user_index
 
                 for att_name in att_names:
                     extension = att_name.rsplit(".", 1)[-1].lower()
 
                     if extension in ("jpeg", "jpg", "png"):
-                        att = get_document_by_name(att_name)
+                        att = documents_by_name.get(att_name)
 
-                        if att and msg.get("role") == "user":
+                        if include_images and att and msg.get("role") == "user":
                             message["content"].append(
                                 {
                                     "type": "image_url",
                                     "image_url": {"url": self._convert_img_2_base64(att.uri)},
                                 }
                             )
+                        else:
+                            att_str += f"<attachment>{att_name}</attachment>\n"
                     else:
                         att_str += f"<attachment>{att_name}</attachment>\n"
 
@@ -165,9 +207,50 @@ class LlamacppProvider(AIProvider):
         if mime_type is None:
             raise ValueError(f"Unsupported image type: {extension}")
 
-        with open(img_path, "rb") as img:
-            b64_data = base64.b64encode(img.read()).decode("utf-8")
-            return f"data:image/{mime_type};base64,{b64_data}"
+        stat = os.stat(img_path)
+        cache_key = (os.path.abspath(img_path), stat.st_size, stat.st_mtime_ns)
+
+        with _vision_image_cache_lock:
+            cached = _vision_image_cache.get(cache_key)
+
+            if cached is not None:
+                _vision_image_cache.move_to_end(cache_key)
+                return cached
+
+        if stat.st_size > VISION_IMAGE_MAX_BYTES:
+            try:
+                with Image.open(img_path) as image:
+                    processed = ImageOps.exif_transpose(image)
+                    processed.thumbnail(
+                        (VISION_IMAGE_MAX_DIMENSION, VISION_IMAGE_MAX_DIMENSION),
+                        Image.Resampling.LANCZOS,
+                    )
+
+                    buffer = io.BytesIO()
+
+                    if mime_type == "jpeg":
+                        processed.convert("RGB").save(buffer, format="JPEG", quality=85)
+                    else:
+                        processed.save(buffer, format="PNG")
+
+                    image_bytes = buffer.getvalue()
+            except OSError as err:
+                raise ValueError(f"Failed to resize image: {err}") from err
+        else:
+            with open(img_path, "rb") as img:
+                image_bytes = img.read()
+
+        b64_data = base64.b64encode(image_bytes).decode("utf-8")
+        data_url = f"data:image/{mime_type};base64,{b64_data}"
+
+        with _vision_image_cache_lock:
+            _vision_image_cache[cache_key] = data_url
+            _vision_image_cache.move_to_end(cache_key)
+
+            while len(_vision_image_cache) > VISION_IMAGE_CACHE_SIZE:
+                _vision_image_cache.popitem(last=False)
+
+        return data_url
 
     @property
     def name(self) -> str:

@@ -147,4 +147,16 @@ class TestChunkSimilaritySearch:
         ):
             result = operations.chunk_similarity_search(10, [1.0, 0.0], top_k=5)
 
-        assert result == [chunks[0].model_dump()]
+        chunk = chunks[0]
+
+        assert result == [
+            {
+                "id": chunk.id,
+                "page": chunk.page,
+                "section": chunk.section,
+                "model": chunk.model,
+                "index": chunk.index,
+                "text": chunk.text,
+            }
+        ]
+        assert "embedding" not in result[0]

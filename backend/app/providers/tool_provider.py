@@ -24,7 +24,7 @@ from file_handlers.chunker import chunker
 from file_handlers.file_extractor import Extractor
 
 from providers.ai_provider import AIRegistry
-from providers.llamacpp.llamacpp_provider import LlamacppProvider
+from providers.llamacpp.llamacpp_provider import LlamacppEmbedProvider, LlamacppProvider
 from providers.web_fetch_provider import WebFetchProvider, WebFetchRegistry
 from providers.web_search_provider import WebSearchProvider, WebSearchRegistry
 
@@ -227,39 +227,49 @@ class RagTool(Tool):
             )
 
         with _document_lock(document_id):
-            candidates = db.get_chunks(document_id)
+            existing_models = db.get_chunk_models(document_id)
 
-            if candidates:
-                existing_models = {candidate.get("model") for candidate in candidates}
+            if existing_models and existing_models != {emb_model_name}:
+                db.delete_chunks(document_id)
+                existing_models = set()
 
-                if existing_models != {emb_model_name}:
-                    db.delete_chunks(document_id)
-                    candidates = []
-
-            if not candidates:
+            if not existing_models:
                 file = Extractor.get(att.uri)
 
                 try:
                     section = file.get_section()
+                    chunks = list(chunker(section))
 
-                    for chunk in chunker(section):
-                        chunk.embedding = embedder.generate(
-                            emb_model_name,
-                            text=chunk.text,
-                        )
+                    if chunks:
+                        if isinstance(embedder, LlamacppEmbedProvider):
+                            embeddings = embedder.generate_batch(
+                                emb_model_name,
+                                [chunk.text for chunk in chunks],
+                            )
 
-                        db.save_chunk(
-                            document_id=document_id,
-                            page=chunk.page,
-                            section=chunk.section,
-                            model=emb_model_name,
-                            index=chunk.index,
-                            text=chunk.text,
-                            embedding=chunk.embedding,
+                            for chunk, embedding in zip(chunks, embeddings, strict=True):
+                                chunk.embedding = embedding
+                        else:
+                            for chunk in chunks:
+                                chunk.embedding = embedder.generate(
+                                    emb_model_name,
+                                    text=chunk.text,
+                                )
+
+                        db.save_chunks(
+                            document_id,
+                            [
+                                {
+                                    "page": chunk.page,
+                                    "section": chunk.section,
+                                    "model": emb_model_name,
+                                    "index": chunk.index,
+                                    "text": chunk.text,
+                                    "embedding": chunk.embedding,
+                                }
+                                for chunk in chunks
+                            ],
                         )
-                except Exception:
-                    db.delete_chunks(document_id)
-                    raise
                 finally:
                     file.close()
 

@@ -112,7 +112,11 @@ class TestRagTool:
             ),
             patch.object(tool_provider, "AIRegistry") as registry,
             patch.object(tool_provider.db, "get_document_by_name", return_value=document),
-            patch.object(tool_provider.db, "get_chunks", return_value=chunks),
+            patch.object(
+                tool_provider.db,
+                "get_chunk_models",
+                return_value={"embedding-model"},
+            ),
             patch.object(
                 tool_provider.db, "chunk_similarity_search", return_value=chunks
             ) as search,
@@ -149,10 +153,10 @@ class TestRagTool:
             ),
             patch.object(tool_provider, "AIRegistry") as registry,
             patch.object(tool_provider.db, "get_document_by_name", return_value=document),
-            patch.object(tool_provider.db, "get_chunks", return_value=[]),
+            patch.object(tool_provider.db, "get_chunk_models", return_value=set()),
             patch.object(tool_provider, "Extractor") as extractor,
             patch.object(tool_provider, "chunker", return_value=[chunk]),
-            patch.object(tool_provider.db, "save_chunk") as save_chunk,
+            patch.object(tool_provider.db, "save_chunks") as save_chunks,
             patch.object(tool_provider.db, "chunk_similarity_search", return_value=[]) as search,
         ):
             registry.return_value.get.return_value = embedder
@@ -168,14 +172,18 @@ class TestRagTool:
         assert embedder.generate.call_args_list[1].args == ("embedding-model",)
         assert embedder.generate.call_args_list[1].kwargs == {"text": "question"}
 
-        save_chunk.assert_called_once_with(
-            document_id=document.id,
-            page=0,
-            section=0,
-            model="embedding-model",
-            index=0,
-            text="Document content",
-            embedding=[0.1, 0.2],
+        save_chunks.assert_called_once_with(
+            document.id,
+            [
+                {
+                    "page": 0,
+                    "section": 0,
+                    "model": "embedding-model",
+                    "index": 0,
+                    "text": "Document content",
+                    "embedding": [0.1, 0.2],
+                }
+            ],
         )
 
         search.assert_called_once_with(document.id, [0.3, 0.4], 5)
@@ -195,8 +203,8 @@ class TestRagTool:
             patch.object(tool_provider.db, "get_document_by_name", return_value=document),
             patch.object(
                 tool_provider.db,
-                "get_chunks",
-                return_value=[{"index": 0, "model": "embedding-model"}],
+                "get_chunk_models",
+                return_value={"embedding-model"},
             ),
             patch.object(tool_provider.db, "chunk_similarity_search", return_value=[]) as search,
         ):
@@ -220,8 +228,8 @@ class TestRagTool:
             patch.object(tool_provider.db, "get_document_by_name", return_value=document),
             patch.object(
                 tool_provider.db,
-                "get_chunks",
-                return_value=[{"index": 0, "model": "embedding-model"}],
+                "get_chunk_models",
+                return_value={"embedding-model"},
             ),
             patch.object(tool_provider.db, "chunk_similarity_search", return_value=[]),
         ):

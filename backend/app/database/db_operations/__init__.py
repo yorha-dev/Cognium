@@ -3,8 +3,10 @@ from .db_chunk_operations import (
     chunk_similarity_search,
     delete_chunks,
     get_chunk,
+    get_chunk_models,
     get_chunks,
     save_chunk,
+    save_chunks,
 )
 from .db_document_operations import (
     create_document,

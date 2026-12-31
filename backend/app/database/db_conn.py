@@ -1,4 +1,5 @@
 import contextlib
+import logging
 import threading
 from collections.abc import Iterator
 from urllib.parse import quote_plus
@@ -9,6 +10,8 @@ from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import QueuePool
 from sqlmodel import Session, SQLModel, create_engine
+
+logger = logging.getLogger(__name__)
 
 _engine = None
 _db_lock = threading.RLock()
@@ -64,6 +67,26 @@ def _validate_vector_dimension(engine):
             )
 
 
+def _create_vector_indexes(engine):
+    if engine.dialect.name != "postgresql":
+        return
+
+    statements = (
+        "CREATE INDEX IF NOT EXISTS ix_chunk_document_id ON chunk (document_id)",
+        "CREATE INDEX IF NOT EXISTS ix_chunk_embedding_hnsw "
+        "ON chunk USING hnsw (embedding vector_cosine_ops)",
+        "CREATE INDEX IF NOT EXISTS ix_memory_embedding_hnsw "
+        "ON memory USING hnsw (embedding vector_cosine_ops)",
+    )
+
+    try:
+        with engine.begin() as connection:
+            for statement in statements:
+                connection.execute(text(statement))
+    except DBAPIError as err:
+        logger.warning("Failed to create vector indexes: %s", err)
+
+
 def init_db():
     echo = bool(DbConfig.DB_ECHO and DbConfig.DB_ECHO.strip().lower() in CONSTRAINT)
     persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
@@ -112,6 +135,7 @@ def init_db():
 
     if persistent:
         _validate_vector_dimension(eng)
+        _create_vector_indexes(eng)
 
     return eng
 

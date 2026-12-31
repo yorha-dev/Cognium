@@ -339,3 +339,34 @@ class LlamacppEmbedProvider(AIProvider):
             )
 
         return embedding
+
+    def generate_batch(self, model_name, texts: list[str], **config):
+        self.load_model(model_name, **config)
+
+        with self._get_model_lock():
+            model = self._model
+
+            if model is None:
+                raise RuntimeError("Model not loaded")
+
+            embeddings = model.create_embedding(list(texts))
+
+        data = embeddings.get("data", [])
+
+        if len(data) != len(texts):
+            raise ValueError("Embedding model returned an unexpected number of vectors")
+
+        result = []
+
+        for item in data:
+            embedding = item["embedding"]
+
+            if len(embedding) != EMBEDDING_DIM:
+                raise ValueError(
+                    f"Embedding model returned {len(embedding)} dimensions; "
+                    f"database expects {EMBEDDING_DIM}"
+                )
+
+            result.append(embedding)
+
+        return result

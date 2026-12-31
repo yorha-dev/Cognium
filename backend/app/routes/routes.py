@@ -857,7 +857,10 @@ async def get_cfg():
 @router.post("/config")
 async def update_cfg(new_cfg: ConfigRequest):
     current_cfg = check_cfg_file()
-    updated_cfg = {**current_cfg, **new_cfg.model_dump()}
+    updated_cfg = {
+        **current_cfg,
+        **new_cfg.model_dump(exclude_unset=True),
+    }
 
     write_cfg_file(updated_cfg)
 

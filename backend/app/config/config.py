@@ -49,6 +49,9 @@ DEFAULT_CONFIG = {
     "memory_enabled": False,
     "max_context_messages": 20,
     "max_tool_response_chars": 4000,
+    "max_summary_chunks": 50,
+    "summary_max_tokens": 1024,
+    "max_summary_chars": 20000,
 }
 
 
@@ -140,6 +143,7 @@ def _env_timeout(name: str, default: float) -> float:
 
 WEB_SEARCH_TIMEOUT = _env_timeout("WEB_SEARCH_TIMEOUT", 20.0)
 IMAGE_GENERATION_TIMEOUT = _env_timeout("IMAGE_GENERATION_TIMEOUT", 300.0)
+SUMMARIZE_TIMEOUT = _env_timeout("SUMMARIZE_TIMEOUT", 120.0)
 
 
 class DbConfig:

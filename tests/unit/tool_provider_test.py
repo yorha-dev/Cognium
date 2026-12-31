@@ -308,6 +308,7 @@ class TestSummarizeTool:
                 },
                 {"role": "user", "content": "Document content"},
             ],
+            max_tokens=1024,
         )
 
         model.generate.assert_any_call(
@@ -323,6 +324,7 @@ class TestSummarizeTool:
                 },
                 {"role": "user", "content": "Generated summary\n"},
             ],
+            max_tokens=1024,
         )
 
         save_summary.assert_called_once_with(document.id, "Refined summary\n")
@@ -360,6 +362,81 @@ class TestSummarizeTool:
         assert refinement_call.kwargs["messages"][1]["content"] == ("Part 1\nPart 2\n")
 
         save_summary.assert_called_once_with(document.id, "Final\n")
+
+    def test_limits_summary_chunks(self, document):
+        model = MagicMock()
+        model.get_model_path.return_value = "/models/llama/model.gguf"
+        model.generate.side_effect = [
+            iter([SimpleNamespace(content="Part 1")]),
+            iter([SimpleNamespace(content="Final")]),
+        ]
+
+        chunks = [
+            SimpleNamespace(text="First chunk"),
+            SimpleNamespace(text="Second chunk"),
+            SimpleNamespace(text="Third chunk"),
+        ]
+
+        with (
+            patch.object(tool_provider.db, "get_document_by_name", return_value=document),
+            patch.object(tool_provider.db, "get_summary", return_value=None),
+            patch.object(tool_provider, "Extractor") as extractor,
+            patch.object(tool_provider, "AIRegistry") as registry,
+            patch.object(tool_provider, "chunker", return_value=chunks),
+            patch.object(
+                tool_provider,
+                "check_cfg_file",
+                return_value={"max_summary_chunks": 1},
+            ),
+            patch.object(tool_provider.db, "save_summary") as save_summary,
+        ):
+            extractor.get.return_value.get_section.return_value = "Section"
+            registry.return_value.get.return_value = model
+
+            result = json.loads(tool_provider.SummarizeTool().exec(file_name="file.txt"))
+
+        assert result["content"] == "Final\n"
+        assert model.generate.call_count == 2
+        save_summary.assert_called_once()
+
+    def test_summary_timeout_returns_structured_error(self, document, monkeypatch):
+        import time
+
+        model = MagicMock()
+        model.get_model_path.return_value = "/models/llama/model.gguf"
+
+        def slow_generate(*args, **kwargs):
+            time.sleep(0.2)
+            return iter([SimpleNamespace(content="Too late")])
+
+        model.generate.side_effect = slow_generate
+        monkeypatch.setattr(tool_provider, "SUMMARIZE_TIMEOUT", 0.01)
+
+        with (
+            patch.object(tool_provider.db, "get_document_by_name", return_value=document),
+            patch.object(tool_provider.db, "get_summary", return_value=None),
+            patch.object(tool_provider, "Extractor") as extractor,
+            patch.object(tool_provider, "AIRegistry") as registry,
+            patch.object(
+                tool_provider,
+                "chunker",
+                return_value=[SimpleNamespace(text="Chunk")],
+            ),
+            patch.object(tool_provider.db, "save_summary") as save_summary,
+            patch.object(tool_provider, "ErrorHandler") as handler,
+        ):
+            extractor.get.return_value.get_section.return_value = "Section"
+            registry.return_value.get.return_value = model
+
+            result = json.loads(tool_provider.SummarizeTool().exec(file_name="file.txt"))
+
+        assert result["content"] == "Document summarization timed out."
+        save_summary.assert_not_called()
+        handler.return_value.register.assert_called_once()
+
+        kwargs = handler.return_value.register.call_args.kwargs
+
+        assert kwargs["code"] == "SUMMARIZE_TIMEOUT"
 
 
 class TestWebSearchTool:

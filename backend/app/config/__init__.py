@@ -7,6 +7,7 @@ from .config import (
     PATH,
     PLATFORM_SLASH,
     ROOT,
+    SUMMARIZE_TIMEOUT,
     WEB_SEARCH_TIMEOUT,
     DbConfig,
     check_cfg_file,

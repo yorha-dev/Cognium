@@ -9,6 +9,7 @@ import traceback
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import datetime
+from itertools import islice
 from typing import Any
 
 import database as db
@@ -16,6 +17,7 @@ from config import (
     IMAGE_GENERATION_TIMEOUT,
     PATH,
     PLATFORM_SLASH,
+    SUMMARIZE_TIMEOUT,
     WEB_SEARCH_TIMEOUT,
     check_cfg_file,
 )
@@ -30,6 +32,30 @@ from providers.web_search_provider import WebSearchProvider, WebSearchRegistry
 
 _document_locks: dict[int, threading.RLock] = {}
 _document_locks_guard = threading.Lock()
+
+
+def _generate_text_with_timeout(
+    model,
+    model_name: str,
+    messages: list[dict],
+    max_tokens: int,
+    timeout: float,
+) -> str:
+    def generate():
+        text = ""
+        stream = model.generate(
+            model_name,
+            messages=messages,
+            max_tokens=max_tokens,
+        )
+
+        for stream_chunk in stream:
+            if stream_chunk.content:
+                text += stream_chunk.content
+
+        return text
+
+    return str(_run_with_timeout(generate, timeout))
 
 
 def _document_lock(document_id: int) -> threading.RLock:
@@ -399,7 +425,8 @@ class SummarizeTool(Tool):
                 }
             )
 
-        model_name = check_cfg_file().get("llm_model")
+        cfg = check_cfg_file()
+        model_name = cfg.get("llm_model")
 
         if not model_name:
             model_path = model.get_model_path()
@@ -409,38 +436,81 @@ class SummarizeTool(Tool):
 
             model_name = os.path.dirname(model_path).split(PLATFORM_SLASH)[-1]
 
-        # Summarize (and extract key points) from all chunks using LLM model.
+        try:
+            max_summary_chunks = int(cfg.get("max_summary_chunks", 50))
+        except (TypeError, ValueError):
+            max_summary_chunks = 50
+
+        max_summary_chunks = max(1, min(max_summary_chunks, 500))
+
+        try:
+            summary_max_tokens = int(cfg.get("summary_max_tokens", 1024))
+        except (TypeError, ValueError):
+            summary_max_tokens = 1024
+
+        summary_max_tokens = max(64, min(summary_max_tokens, 8192))
+
+        try:
+            max_summary_chars = int(cfg.get("max_summary_chars", 20000))
+        except (TypeError, ValueError):
+            max_summary_chars = 20000
+
+        max_summary_chars = max(100, max_summary_chars)
+
+        # Summarize (and extract key points) from bounded chunks using LLM.
         raw_summary = ""
+        refined_summary = ""
 
         file = Extractor.get(doc.uri)
 
         try:
             section = file.get_section()
 
-            for chunk in chunker(section):
-                resume_from_model = model.generate(
-                    model_name, messages=[command, {"role": "user", "content": chunk.text}]
+            for chunk in islice(chunker(section), max_summary_chunks):
+                chunk_summary = _generate_text_with_timeout(
+                    model,
+                    model_name,
+                    [command, {"role": "user", "content": chunk.text}],
+                    summary_max_tokens,
+                    SUMMARIZE_TIMEOUT,
                 )
 
-                for stream_chunk in resume_from_model:
-                    if stream_chunk.content:
-                        raw_summary += stream_chunk.content
+                candidate = f"{raw_summary}{chunk_summary}\n"
 
-                raw_summary += "\n"
+                if len(candidate) > max_summary_chars:
+                    break
+
+                raw_summary = candidate
+
+            # Re-run the resultant summarization (and key points) to refine result.
+            refined_summary = _generate_text_with_timeout(
+                model,
+                model_name,
+                [command, {"role": "user", "content": raw_summary}],
+                summary_max_tokens,
+                SUMMARIZE_TIMEOUT,
+            )
+
+            refined_summary += "\n"
+        except TimeoutError as err:
+            ErrorHandler().register(
+                category=ErrorCategory.INFERENCE,
+                severity=ErrorSeverity.ERROR,
+                code="SUMMARIZE_TIMEOUT",
+                detail=str(err),
+                description="Document summarization timed out.",
+                source="summarize_tool",
+                traceback=traceback.format_exc(),
+            )
+
+            return json.dumps(
+                {
+                    "metadata": {"file_name": doc.name, "latency": time.perf_counter() - t_init},
+                    "content": "Document summarization timed out.",
+                }
+            )
         finally:
             file.close()
-
-        # Re-run the resultant summarization (and key points) to refine result.
-        refined_summary = ""
-        resume_from_model = model.generate(
-            model_name, messages=[command, {"role": "user", "content": raw_summary}]
-        )
-
-        for stream_chunk in resume_from_model:
-            if stream_chunk.content:
-                refined_summary += stream_chunk.content
-
-        refined_summary += "\n"
 
         # Save in database and retrieve the result
         db.save_summary(document_id, refined_summary)

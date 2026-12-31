@@ -49,6 +49,7 @@ class ConfigRequest(BaseModel):
     summary_max_tokens: int = Field(default=1024, ge=64, le=8192)
     max_summary_chars: int = Field(default=20000, ge=100, le=200_000)
     vision_history_images: bool = False
+    exact_usage_metrics: bool = False
 
 
 class MCPConfigRequest(BaseModel):

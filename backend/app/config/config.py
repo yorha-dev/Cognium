@@ -54,6 +54,8 @@ DEFAULT_CONFIG = {
     "summary_max_tokens": 1024,
     "max_summary_chars": 20000,
     "vision_history_images": False,
+    # Exact token count metrics are optional; approximate counts are the default.
+    "exact_usage_metrics": False,
 }
 
 

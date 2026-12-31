@@ -534,15 +534,18 @@ async def websocket(ws: WebSocket):
 
             elapsed = time.perf_counter() - start
 
-            try:
-                tokens = len(
-                    await asyncio.to_thread(
-                        LlamacppProvider().tokenize,
-                        resp,
+            tokens = token
+
+            if cfg.get("exact_usage_metrics", False):
+                try:
+                    tokens = len(
+                        await asyncio.to_thread(
+                            LlamacppProvider().tokenize,
+                            resp,
+                        )
                     )
-                )
-            except Exception:
-                tokens = token
+                except Exception:
+                    tokens = token
 
             updated_message = await asyncio.to_thread(
                 db.update_message, chat_id, msg.id, "assistant", resp, atts

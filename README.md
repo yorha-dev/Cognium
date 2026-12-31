@@ -113,6 +113,11 @@ The `DATA` directory is automatically created, but a custom path can be configur
 - **`DB_SQLITE_PATH`**: Optional path for the SQLite file when `DB_SQLITE_MODE=file`. (Default is `DATA/cognium.sqlite`)
 - **`EMBEDDING_DIM`**: Embedding vector dimension used by the database schema. It must match the selected embedding model. (Default is 1024)
 
+## Database notes
+- `SQLModel.metadata.create_all()` creates missing tables but does not migrate existing schemas.
+- Changing `EMBEDDING_DIM` or adding constraints such as the unique chunk `(document_id, index)` requires recreating the database or applying a manual migration.
+- In PostgreSQL, vector indexes are created at startup when possible; a failed index creation is logged but does not prevent startup.
+
 ## Requirements
 - Docker and Docker-compose (for PostgreSQL)
 - Python >= 3.12, < 3.14

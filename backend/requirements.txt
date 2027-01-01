@@ -5,6 +5,7 @@ pgvector==0.1.6
 fastapi[standard]==0.135.1
 
 httpx>=0.28,<1
+tiktoken>=0.9,<1
 
 numpy>=2.0,<3
 soundfile>=0.12,<1

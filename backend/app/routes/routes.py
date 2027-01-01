@@ -45,6 +45,7 @@ from providers import (
     TTSRegistry,
     markdown_to_tts,
 )
+from providers.tokenizer import count_tokens
 from pydantic import ValidationError
 from security import validate_websocket_origin
 from websocket_manager import websocket_manager
@@ -745,10 +746,17 @@ async def websocket(ws: WebSocket):
 
             if cfg.get("exact_usage_metrics", False):
                 try:
+                    provider = AIRegistry().get(_selected_text_provider_name(cfg))
+
+                    if provider is None:
+                        provider = LlamacppProvider()
+
                     tokens = len(
                         await asyncio.to_thread(
-                            LlamacppProvider().tokenize,
+                            count_tokens,
                             resp,
+                            model_name,
+                            provider,
                         )
                     )
                 except Exception:

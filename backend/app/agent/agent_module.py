@@ -211,21 +211,32 @@ class AgentExcutor:
         return tool.exec(**params)
 
     @staticmethod
-    def _tool_response_content(tool_response):
+    def _parse_tool_response(tool_response):
         if isinstance(tool_response, dict):
             response = tool_response
         elif isinstance(tool_response, str):
             try:
                 response = json.loads(tool_response)
             except json.JSONDecodeError:
-                return tool_response
+                return tool_response, {}
         else:
             raise ValueError("Tool response must be JSON or text")
 
         if not isinstance(response, dict):
             raise ValueError("Tool response JSON must be an object")
 
-        return response.get("content")
+        metadata = response.get("metadata")
+
+        if not isinstance(metadata, dict):
+            metadata = {}
+
+        return response.get("content"), metadata
+
+    @staticmethod
+    def _tool_response_content(tool_response):
+        content, _ = AgentExcutor._parse_tool_response(tool_response)
+
+        return content
 
     def process(self, model_name: str, ctx, **cfg):
         att_names = []
@@ -301,14 +312,17 @@ class AgentExcutor:
                             }
                         )
 
-                    tool_content = self._tool_response_content(tool_response)
+                    tool_content, tool_metadata = self._parse_tool_response(tool_response)
+                    attachments = tool_metadata.get("attachments")
 
-                    if (
-                        tool_name == "generate_image"
-                        and isinstance(tool_content, dict)
-                        and tool_content.get("image_name")
-                    ):
-                        att_names.append({"name": tool_content["image_name"]})
+                    if isinstance(attachments, list):
+                        for attachment in attachments:
+                            if (
+                                isinstance(attachment, dict)
+                                and isinstance(attachment.get("name"), str)
+                                and attachment["name"].strip()
+                            ):
+                                att_names.append({"name": attachment["name"]})
 
                     if isinstance(tool_content, (dict, list)):
                         tool_response_text = json.dumps(tool_content, ensure_ascii=False)

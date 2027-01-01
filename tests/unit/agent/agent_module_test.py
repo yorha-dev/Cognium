@@ -503,7 +503,14 @@ class TestAgentExecutorProcess:
 
         executor.decide = Mock(side_effect=[image_decision, answer_decision])
 
-        executor.exec_tool = Mock(return_value=json.dumps({"content": {"image_name": "robot.png"}}))
+        executor.exec_tool = Mock(
+            return_value=json.dumps(
+                {
+                    "metadata": {"attachments": [{"name": "robot.png"}]},
+                    "content": {"image_name": "robot.png"},
+                }
+            )
+        )
 
         provider.generate.return_value = iter(
             [SimpleNamespace(content="Image generated", metadata={})]
@@ -541,6 +548,31 @@ class TestAgentExecutorProcess:
             "Tool 'rag' failed: boom" in message.get("content", "")
             for message in executor.state.messages
         )
+
+    def test_process_collects_generic_tool_attachments(self, executor, provider):
+        tool_decision = SimpleNamespace(
+            content={"content": json.dumps({"tool_name": "custom_tool", "parameters": {}})}
+        )
+        answer_decision = SimpleNamespace(
+            content={"content": json.dumps({"tool_name": "answer", "parameters": {}})}
+        )
+
+        executor.decide = Mock(side_effect=[tool_decision, answer_decision])
+        executor.exec_tool = Mock(
+            return_value=json.dumps(
+                {
+                    "metadata": {"attachments": [{"name": "report.pdf"}, {"name": ""}]},
+                    "content": "done",
+                }
+            )
+        )
+        provider.generate.return_value = iter([SimpleNamespace(content="Here", metadata={})])
+
+        result = list(
+            executor.process("test-model", [{"role": "user", "content": "Make a report"}])
+        )
+
+        assert result[0].attachments == [{"name": "report.pdf"}]
 
     def test_process_handles_memory_module_exception(self, executor, memory, provider):
         memory.decide_to_memorize.side_effect = RuntimeError("Memory error")

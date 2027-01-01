@@ -1033,7 +1033,11 @@ class ImageGenTool(Tool):
 
         return json.dumps(
             {
-                "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
+                "metadata": {
+                    "prompt": prompt,
+                    "latency": time.perf_counter() - t_init,
+                    "attachments": [{"name": image_name}],
+                },
                 "content": {"image_name": image_name},
             }
         )

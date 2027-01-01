@@ -598,6 +598,7 @@ class TestImageGenTool:
         )
 
         assert result["metadata"]["prompt"] == "A robot"
+        assert result["metadata"]["attachments"] == [{"name": image_name}]
 
     def test_returns_error_when_image_cannot_be_saved(self):
         image = MagicMock()

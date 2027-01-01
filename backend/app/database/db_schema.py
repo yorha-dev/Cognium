@@ -81,6 +81,7 @@ class Memory(SQLModel, table=True):
     created_at: str | None
     modified_at: str | None
     used_model: str
+    owner: str = Field(default="default")
 
     content: str
     embedding: list[float] = Field(sa_column=Column(Vector(EMBEDDING_DIM)))

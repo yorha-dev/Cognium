@@ -150,6 +150,20 @@ class TestSearchMemory:
 
         assert [item.id for item in result] == [1]
 
+    def test_filters_memories_by_owner(self, db_session):
+        mine = make_memory(1, "Mine", [1.0, 0.0])
+        mine.owner = "alice"
+
+        other = make_memory(2, "Other", [1.0, 0.0])
+        other.owner = "bob"
+
+        db_session.exec.return_value.all.return_value = [mine, other]
+
+        with patch.object(operations, "CONSTRAINT", ()):
+            result = operations.search_memory([1.0, 0.0], top_k=5, owner="alice")
+
+        assert [item.id for item in result] == [1]
+
     def test_uses_vector_search_when_database_is_persistent(self, db_session):
         memories = [make_memory(1, "Memory", [1.0, 0.0])]
         db_session.exec.return_value.all.return_value = memories

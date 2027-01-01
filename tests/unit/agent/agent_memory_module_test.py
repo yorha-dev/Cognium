@@ -115,6 +115,7 @@ class TestDecideToMemorize:
             content="The user prefers Python.",
             embedding=[0.1, 0.2, 0.3],
             used_model="test-embedding",
+            owner="default",
         )
 
     def test_passes_messages_without_original_system_message(self, memory, provider):
@@ -216,6 +217,7 @@ class TestDecideToMemorize:
             content="The user develops primarily in Python.",
             embedding=[0.1, 0.2, 0.3],
             used_model="test-embedding",
+            owner="default",
         )
 
     def test_propagates_invalid_decision_json(self, memory, provider):
@@ -275,7 +277,12 @@ class TestMemoryRetrieval:
             result = json.loads(memory.memory_retrieval("What does the user use?"))
 
         embedder.generate.assert_called_once_with("test-embedding", text="What does the user use?")
-        search.assert_called_once_with([0.1, 0.2, 0.3], top_k=5, used_model="test-embedding")
+        search.assert_called_once_with(
+            [0.1, 0.2, 0.3],
+            top_k=5,
+            used_model="test-embedding",
+            owner="default",
+        )
 
         assert result["metadata"]["query"] == "What does the user use?"
         assert result["content"] == [

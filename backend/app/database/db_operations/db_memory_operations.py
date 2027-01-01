@@ -10,11 +10,17 @@ from database.db_conn import session_scope
 from database.db_schema import Memory
 
 
-def create_memory(used_model: str, content: str, embedding: list[float]) -> Memory | None:
+def create_memory(
+    used_model: str,
+    content: str,
+    embedding: list[float],
+    owner: str = "default",
+) -> Memory | None:
     mem = Memory(
         created_at=datetime.datetime.now(datetime.UTC).isoformat(),
         modified_at=datetime.datetime.now(datetime.UTC).isoformat(),
         used_model=used_model,
+        owner=owner,
         content=content,
         embedding=embedding,
     )
@@ -45,10 +51,15 @@ def create_memory(used_model: str, content: str, embedding: list[float]) -> Memo
 
 
 def update_memory(
-    mem_id: int, content: str, embedding: list[float], used_model: str
+    mem_id: int,
+    content: str,
+    embedding: list[float],
+    used_model: str,
+    owner: str = "default",
 ) -> Memory | None:
     with session_scope() as session:
-        mem: Memory | None = session.exec(select(Memory).where(Memory.id == mem_id)).one_or_none()
+        statement = select(Memory).where(Memory.id == mem_id, Memory.owner == owner)
+        mem: Memory | None = session.exec(statement).one_or_none()
 
         if mem is None:
             return None
@@ -82,9 +93,10 @@ def update_memory(
         return mem
 
 
-def delete_memory(mem_id: int) -> bool:
+def delete_memory(mem_id: int, owner: str = "default") -> bool:
     with session_scope() as session:
-        mem = session.exec(select(Memory).where(Memory.id == mem_id)).one_or_none()
+        statement = select(Memory).where(Memory.id == mem_id, Memory.owner == owner)
+        mem = session.exec(statement).one_or_none()
 
         if mem is None:
             return False
@@ -111,10 +123,15 @@ def delete_memory(mem_id: int) -> bool:
         return bool(session.get(Memory, mem.id) is None)
 
 
-def search_memory(query: list[float], top_k: int, used_model: str | None = None) -> list[Memory]:
+def search_memory(
+    query: list[float],
+    top_k: int,
+    used_model: str | None = None,
+    owner: str = "default",
+) -> list[Memory]:
     with session_scope() as session:
         persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
-        statement = select(Memory)
+        statement = select(Memory).where(Memory.owner == owner)
 
         if used_model is not None:
             statement = statement.where(Memory.used_model == used_model)
@@ -131,6 +148,10 @@ def search_memory(query: list[float], top_k: int, used_model: str | None = None)
             return list(top_memories)
 
         all_memories = session.exec(statement).all()
+
+        all_memories = [
+            memory for memory in all_memories if getattr(memory, "owner", "default") == owner
+        ]
 
         if used_model is not None:
             all_memories = [

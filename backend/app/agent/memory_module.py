@@ -18,6 +18,8 @@ class AgentMemory:
         self._provider = provider
         self._embedder = AIRegistry().get("embedding")
         from_cfg_file = check_cfg_file()
+        owner = from_cfg_file.get("memory_owner", "default")
+        self._owner = owner.strip() if isinstance(owner, str) and owner.strip() else "default"
 
         if from_cfg_file.get("embedding_model"):
             self._emb_model_name = from_cfg_file["embedding_model"]
@@ -125,8 +127,13 @@ class AgentMemory:
             embedder = self._get_embedder()
             embed_query = embedder.generate(used_model, text=memo)
 
-            # Search for similar memories in the same embedding space
-            mem_result = db.search_memory(embed_query, top_k=5, used_model=used_model)
+            # Search for similar memories in the same embedding space and owner
+            mem_result = db.search_memory(
+                embed_query,
+                top_k=5,
+                used_model=used_model,
+                owner=self._owner,
+            )
 
             if mem_result:
                 # Use LLM to compare memories and see if memory will be created, updated or ignored
@@ -171,6 +178,7 @@ class AgentMemory:
                             content=new_content,
                             embedding=embedding,
                             used_model=used_model,
+                            owner=self._owner,
                         )
 
                         if modded is None:
@@ -187,7 +195,10 @@ class AgentMemory:
                         embedding = embedder.generate(used_model, text=m)
 
                         saved = db.create_memory(
-                            content=m, embedding=embedding, used_model=used_model
+                            content=m,
+                            embedding=embedding,
+                            used_model=used_model,
+                            owner=self._owner,
                         )
 
                         if saved is None:
@@ -199,7 +210,12 @@ class AgentMemory:
                     raise ValueError(f"Unsupported memory action: {action}")
             else:
                 # Create a new memory if there is no saved memory
-                saved = db.create_memory(content=memo, embedding=embed_query, used_model=used_model)
+                saved = db.create_memory(
+                    content=memo,
+                    embedding=embed_query,
+                    used_model=used_model,
+                    owner=self._owner,
+                )
 
                 if saved is None:
                     raise ValueError("Failed to save memory")
@@ -284,8 +300,13 @@ class AgentMemory:
         embedder = self._get_embedder()
         embed_query = embedder.generate(used_model, text=query)
 
-        # Retrieve memories from db using the active embedding model only
-        memories = db.search_memory(embed_query, top_k=5, used_model=used_model)
+        # Retrieve memories from db using the active embedding model and owner only
+        memories = db.search_memory(
+            embed_query,
+            top_k=5,
+            used_model=used_model,
+            owner=self._owner,
+        )
 
         return json.dumps(
             {

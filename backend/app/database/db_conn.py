@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from uuid import uuid4
 
 from config import CONSTRAINT, EMBEDDING_DIM, DbConfig, get_data_path
-from sqlalchemy import event, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import QueuePool
 from sqlmodel import Session, SQLModel, create_engine
@@ -83,6 +83,27 @@ def _validate_vector_dimension(engine):
                 f"but EMBEDDING_DIM is {EMBEDDING_DIM}. Recreate the database "
                 "or migrate the embedding columns."
             )
+
+
+def _ensure_memory_owner_column(engine):
+    """Add the memory.owner column to databases created before it existed."""
+    try:
+        inspector = inspect(engine)
+
+        if not inspector.has_table("memory"):
+            return
+
+        columns = {column["name"] for column in inspector.get_columns("memory")}
+
+        if "owner" in columns:
+            return
+
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE memory ADD COLUMN owner VARCHAR NOT NULL DEFAULT 'default'")
+            )
+    except DBAPIError as err:
+        logger.warning("Failed to ensure memory.owner column: %s", err)
 
 
 def _create_vector_indexes(engine):
@@ -182,6 +203,7 @@ def init_db():
             _sqlite_serialized = True
 
     SQLModel.metadata.create_all(eng)
+    _ensure_memory_owner_column(eng)
 
     if persistent:
         _validate_vector_dimension(eng)

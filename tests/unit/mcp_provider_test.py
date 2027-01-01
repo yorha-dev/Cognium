@@ -124,8 +124,29 @@ class TestMCPClientProvider:
         )
 
         parsed = json.loads(result)
-        assert parsed["content"] == "file content"
+        assert parsed["content"] == {"result": "file content"}
         assert parsed["metadata"]["latency"] == 0.5
+
+    @pytest.mark.asyncio
+    async def test_call_tool_returns_full_structured_content(self, provider):
+        response = SimpleNamespace(
+            is_error=False,
+            structured_content={"result": "summary", "items": [1, 2]},
+            content=None,
+        )
+
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.call_tool = AsyncMock(return_value=response)
+
+        with (
+            patch.object(module, "Client", return_value=client),
+            patch.object(module, "stdio_client"),
+        ):
+            result = await provider.call_tool("filesystem_read_file", {})
+
+        assert json.loads(result)["content"] == {"result": "summary", "items": [1, 2]}
 
     @pytest.mark.asyncio
     async def test_call_tool_reuses_persistent_client_session(self, provider):

@@ -237,14 +237,12 @@ class MCPClientProvider:
                 if text is not None:
                     text_parts.append(str(text))
 
-            content = {"result": "\n".join(text_parts)}
-        elif not isinstance(content, dict):
-            content = {"result": content}
+            content = "\n".join(text_parts)
 
         return json.dumps(
             {
                 "metadata": {"latency": time.perf_counter() - t_init},
-                "content": content.get("result"),
+                "content": content,
             }
         )
 

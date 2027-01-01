@@ -293,6 +293,20 @@ def _schedule_memorization(executor, model_name: str, final_answer: str, cfg: di
     return future
 
 
+def _history_content(message: dict) -> str:
+    content = message.get("content", "")
+
+    if not isinstance(content, str):
+        content = str(content)
+
+    trace = message.get("tool_trace")
+
+    if trace:
+        return f"{content}\n\n[Tool trace]\n{trace}"
+
+    return content
+
+
 def _approx_tokens(text: str) -> int:
     return max(1, len(text.split()))
 
@@ -383,6 +397,7 @@ async def websocket(ws: WebSocket):
         queue: asyncio.Queue,
         cancel_generation: threading.Event,
         generation_done: asyncio.Event,
+        execution_state: dict,
     ):
         cfg = None
         executor = None
@@ -424,6 +439,9 @@ async def websocket(ws: WebSocket):
                 traceback=traceback.format_exc(),
             )
         finally:
+            if executor is not None:
+                execution_state["tool_trace"] = executor.state.tool_trace or None
+
             # The sentinel is best-effort; generation_done guarantees that the
             # consumer can leave the loop even if the bounded queue drops it.
             _enqueue_generation(
@@ -551,7 +569,7 @@ async def websocket(ws: WebSocket):
                 context.append(
                     {
                         "role": message["role"],
-                        "content": message["content"],
+                        "content": _history_content(message),
                         "attachments": [
                             attachment["name"] for attachment in message.get("attachments") or []
                         ],
@@ -574,6 +592,7 @@ async def websocket(ws: WebSocket):
 
             await websocket_manager.send_json(ws, {"type": "content", "content": msg.model_dump()})
 
+            execution_state: dict = {}
             worker = threading.Thread(
                 target=producer,
                 args=(
@@ -582,6 +601,7 @@ async def websocket(ws: WebSocket):
                     queue,
                     cancel_generation,
                     generation_done,
+                    execution_state,
                 ),
                 daemon=True,
             )
@@ -681,7 +701,13 @@ async def websocket(ws: WebSocket):
                     tokens = token
 
             updated_message = await asyncio.to_thread(
-                db.update_message, chat_id, msg.id, "assistant", resp, atts
+                db.update_message,
+                chat_id,
+                msg.id,
+                "assistant",
+                resp,
+                atts,
+                tool_trace=execution_state.get("tool_trace"),
             )
 
             if updated_message is None:

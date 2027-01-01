@@ -19,6 +19,7 @@ class Message(SQLModel, table=True):
     role: str
     content: str
     timestamp: str | None
+    tool_trace: str | None = Field(default=None)
 
     attachments: list["Attachment"] = Relationship(back_populates="message", cascade_delete=True)
 

@@ -1,6 +1,6 @@
 import threading
 import time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import config
 import database.db_conn as db_conn
@@ -150,3 +150,34 @@ def test_get_engine_is_thread_safe(monkeypatch):
     assert calls == 1
     assert len(engines) == 8
     assert all(engine is engines[0] for engine in engines)
+
+
+def test_ensure_message_tool_trace_column_adds_missing_column():
+    engine = MagicMock()
+    connection = MagicMock()
+    engine.begin.return_value.__enter__.return_value = connection
+
+    inspector = MagicMock()
+    inspector.has_table.return_value = True
+    inspector.get_columns.return_value = [{"name": "id"}, {"name": "content"}]
+
+    with patch.object(db_conn, "inspect", return_value=inspector):
+        db_conn._ensure_message_tool_trace_column(engine)
+
+    connection.execute.assert_called_once()
+    sql = str(connection.execute.call_args.args[0])
+
+    assert "tool_trace" in sql
+
+
+def test_ensure_message_tool_trace_column_skips_existing_column():
+    engine = MagicMock()
+
+    inspector = MagicMock()
+    inspector.has_table.return_value = True
+    inspector.get_columns.return_value = [{"name": "id"}, {"name": "tool_trace"}]
+
+    with patch.object(db_conn, "inspect", return_value=inspector):
+        db_conn._ensure_message_tool_trace_column(engine)
+
+    engine.begin.assert_not_called()

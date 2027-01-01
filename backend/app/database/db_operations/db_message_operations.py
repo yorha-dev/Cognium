@@ -16,6 +16,7 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
         role=role,
         content=content,
         timestamp=datetime.datetime.now(datetime.UTC).isoformat(),
+        tool_trace=None,
         chat_id=chat_id,
     )
 
@@ -77,7 +78,12 @@ def add_message(chat_id: int, role: str, content: str, attachments: list[dict]) 
 
 
 def update_message(
-    chat_id: int, msg_id: int, role: str, content: str, attachments: list[dict]
+    chat_id: int,
+    msg_id: int,
+    role: str,
+    content: str,
+    attachments: list[dict],
+    tool_trace: str | None = None,
 ) -> Message | None:
     with session_scope() as session:
         msg: Message | None = session.exec(
@@ -89,6 +95,9 @@ def update_message(
 
         msg.role = role
         msg.content = content
+
+        if tool_trace is not None:
+            msg.tool_trace = tool_trace
 
         msg.timestamp = datetime.datetime.now(datetime.UTC).isoformat()
 
@@ -183,6 +192,7 @@ def get_messages(chat_id: int) -> list[dict]:
                 "role": msg.role,
                 "content": msg.content,
                 "timestamp": msg.timestamp,
+                "tool_trace": getattr(msg, "tool_trace", None),
                 "attachments": [
                     {
                         "id": att.document.id,

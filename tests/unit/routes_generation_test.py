@@ -102,6 +102,14 @@ def test_enqueue_generation_skips_when_cancelled():
         stop_loop(loop, thread)
 
 
+def test_history_content_includes_condensed_tool_trace():
+    assert routes._history_content({"content": "answer", "tool_trace": None}) == "answer"
+    assert (
+        routes._history_content({"content": "answer", "tool_trace": 'rag({}) -> "ok"'})
+        == 'answer\n\n[Tool trace]\nrag({}) -> "ok"'
+    )
+
+
 def test_schedule_memorization_runs_in_background(monkeypatch):
     calls = []
 

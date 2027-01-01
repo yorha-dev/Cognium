@@ -122,6 +122,23 @@ class TestUpdateMessage:
         db_session.commit.assert_not_called()
         db_session.refresh.assert_not_called()
 
+    def test_updates_message_tool_trace(self, db_session):
+        message = make_message(1, "assistant", "Answer")
+
+        db_session.exec.return_value.one_or_none.return_value = message
+
+        result = operations.update_message(
+            10,
+            1,
+            "assistant",
+            "Answer",
+            [],
+            tool_trace='rag({"query": "x"}) -> result',
+        )
+
+        assert result is message
+        assert message.tool_trace == 'rag({"query": "x"}) -> result'
+
     def test_updates_message_content(self, db_session):
         message = make_message(1, "user", "Original")
 
@@ -203,6 +220,7 @@ class TestGetMessages:
                 "role": "user",
                 "content": "Hello",
                 "timestamp": None,
+                "tool_trace": None,
                 "attachments": [
                     {"id": 20, "name": "file.txt", "size": 100, "uri": "/tmp/file.txt"}
                 ],
@@ -219,7 +237,14 @@ class TestGetMessages:
         result = operations.get_messages(10)
 
         assert result == [
-            {"id": 1, "role": "assistant", "content": "Hello", "timestamp": None, "attachments": []}
+            {
+                "id": 1,
+                "role": "assistant",
+                "content": "Hello",
+                "timestamp": None,
+                "tool_trace": None,
+                "attachments": [],
+            }
         ]
 
     def test_returns_empty_list_when_chat_has_no_messages(self, db_session):

@@ -17,6 +17,8 @@ from .memory_module import AgentMemory
 logger = logging.getLogger(__name__)
 
 MAX_REPETITIONS = 8
+MAX_TOOL_TRACE_CHARS = 2000
+MAX_TOOL_TRACE_RESULT_CHARS = 300
 
 
 class AgentStatus(Enum):
@@ -82,6 +84,7 @@ class AgentState:
 
     status: Any | None = AgentStatus.RUNNING
     iteration: int = 0
+    tool_trace: str = ""
 
 
 class AgentExcutor:
@@ -262,6 +265,7 @@ class AgentExcutor:
         self.state.messages = ctx
         self.state.status = AgentStatus.RUNNING
         self.state.iteration = 0
+        self.state.tool_trace = ""
 
         memory_enabled = bool(cfg.get("memory_enabled", False))
 
@@ -437,6 +441,8 @@ class AgentExcutor:
                         }
                     )
 
+                    self._append_tool_trace(tool_name, tool_args, tool_response_text)
+
             except Exception as err:
                 ErrorHandler().register(
                     category=ErrorCategory.INFERENCE,
@@ -487,6 +493,22 @@ class AgentExcutor:
                 )
 
                 self.state.status = AgentStatus.FAILED
+
+    def _append_tool_trace(self, tool_name: str, tool_args: dict, response: str) -> None:
+        result = (
+            response
+            if len(response) <= MAX_TOOL_TRACE_RESULT_CHARS
+            else (response[:MAX_TOOL_TRACE_RESULT_CHARS] + "...")
+        )
+        args = json.dumps(tool_args, ensure_ascii=False, sort_keys=True)
+        entry = f"{tool_name}({args}) -> {result}"
+
+        trace = f"{self.state.tool_trace}\n{entry}".strip()
+
+        if len(trace) > MAX_TOOL_TRACE_CHARS:
+            trace = trace[-MAX_TOOL_TRACE_CHARS:]
+
+        self.state.tool_trace = trace
 
     def memorize_final_answer(self, model_name: str, final_answer: str, **cfg) -> None:
         if (

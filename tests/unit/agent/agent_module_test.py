@@ -847,6 +847,27 @@ def test_process_yields_tool_progress_event(executor, provider):
     assert [item.content for item in result if item.content] == ["Final"]
 
 
+def test_process_records_condensed_tool_trace(executor, provider):
+    tool_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "x"}})}
+    )
+    answer_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "answer", "parameters": {}})}
+    )
+
+    executor.decide = Mock(side_effect=[tool_decision, answer_decision])
+    executor.exec_tool = Mock(return_value=json.dumps({"content": "y" * 1000}))
+    provider.generate.return_value = iter([])
+
+    list(executor.process("test-model", [{"role": "user", "content": "Search"}]))
+
+    trace = executor.state.tool_trace
+
+    assert trace.startswith('rag({"query": "x"}) -> yyy')
+    assert len(trace) <= agent_module.MAX_TOOL_TRACE_CHARS
+    assert trace.endswith("...")
+
+
 def test_process_keeps_empty_tool_response(executor, provider):
     tool_decision = SimpleNamespace(
         content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "x"}})}

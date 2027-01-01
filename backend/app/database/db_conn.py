@@ -106,6 +106,25 @@ def _ensure_memory_owner_column(engine):
         logger.warning("Failed to ensure memory.owner column: %s", err)
 
 
+def _ensure_message_tool_trace_column(engine):
+    """Add the message.tool_trace column to databases created before it existed."""
+    try:
+        inspector = inspect(engine)
+
+        if not inspector.has_table("message"):
+            return
+
+        columns = {column["name"] for column in inspector.get_columns("message")}
+
+        if "tool_trace" in columns:
+            return
+
+        with engine.begin() as connection:
+            connection.execute(text('ALTER TABLE "message" ADD COLUMN tool_trace VARCHAR'))
+    except DBAPIError as err:
+        logger.warning("Failed to ensure message.tool_trace column: %s", err)
+
+
 def _create_vector_indexes(engine):
     if engine.dialect.name != "postgresql":
         return
@@ -204,6 +223,7 @@ def init_db():
 
     SQLModel.metadata.create_all(eng)
     _ensure_memory_owner_column(eng)
+    _ensure_message_tool_trace_column(eng)
 
     if persistent:
         _validate_vector_dimension(eng)

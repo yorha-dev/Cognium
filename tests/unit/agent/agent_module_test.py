@@ -595,11 +595,12 @@ class TestAgentExecutorProcess:
         result = list(
             executor.process("test-model", [{"role": "user", "content": "Generate an image"}])
         )
+        content_items = [item for item in result if item.content]
 
         assert executor.state.status == AgentStatus.COMPLETED
-        assert len(result) == 1
-        assert result[0].content == "Image generated"
-        assert result[0].attachments == [{"name": "robot.png"}]
+        assert len(content_items) == 1
+        assert content_items[0].content == "Image generated"
+        assert content_items[0].attachments == [{"name": "robot.png"}]
 
     def test_process_feeds_tool_exception_back_to_model(self, executor, provider):
         tool_decision = SimpleNamespace(
@@ -647,8 +648,9 @@ class TestAgentExecutorProcess:
         result = list(
             executor.process("test-model", [{"role": "user", "content": "Make a report"}])
         )
+        content_items = [item for item in result if item.content]
 
-        assert result[0].attachments == [{"name": "report.pdf"}]
+        assert content_items[0].attachments == [{"name": "report.pdf"}]
 
     def test_process_handles_memory_module_exception(self, executor, memory, provider):
         memory.decide_to_memorize.side_effect = RuntimeError("Memory error")
@@ -816,6 +818,33 @@ def test_process_yields_content_with_final_stop_chunk(executor, provider):
     result = list(executor.process("test-model", [{"role": "user", "content": "Hello"}]))
 
     assert [item.content for item in result] == ["Last answer"]
+
+
+def test_process_yields_tool_progress_event(executor, provider):
+    tool_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "x"}})}
+    )
+    answer_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "answer", "parameters": {}})}
+    )
+
+    executor.decide = Mock(side_effect=[tool_decision, answer_decision])
+    executor.exec_tool = Mock(return_value=json.dumps({"content": "result"}))
+    provider.generate.return_value = iter([SimpleNamespace(content="Final", metadata={})])
+
+    result = list(executor.process("test-model", [{"role": "user", "content": "Search"}]))
+
+    progress = [item.progress for item in result if item.progress]
+
+    assert progress == [
+        {
+            "stage": "tool",
+            "tool": "rag",
+            "iteration": 1,
+            "max_iterations": 8,
+        }
+    ]
+    assert [item.content for item in result if item.content] == ["Final"]
 
 
 def test_process_keeps_empty_tool_response(executor, provider):

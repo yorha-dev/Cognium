@@ -30,6 +30,7 @@ class AgentStatus(Enum):
 class AgentResponse:
     content: str
     attachments: list[dict[str, str]] = field(default_factory=list)
+    progress: dict[str, Any] | None = None
 
 
 class DecissorResponse:
@@ -342,6 +343,16 @@ class AgentExcutor:
                     if cancel_event is not None and cancel_event.is_set():
                         self.state.status = AgentStatus.CANCELED
                         break
+
+                    yield AgentResponse(
+                        content="",
+                        progress={
+                            "stage": "tool",
+                            "tool": tool_name,
+                            "iteration": self.state.iteration + 1,
+                            "max_iterations": max_iterations,
+                        },
+                    )
 
                     # Execute pseudo-tools here
                     tool_started = time.perf_counter()

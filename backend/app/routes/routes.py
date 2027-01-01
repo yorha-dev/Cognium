@@ -547,6 +547,25 @@ async def websocket(ws: WebSocket):
                 if piece is None:
                     break
 
+                if piece.progress:
+                    sent = await websocket_manager.send_json(
+                        ws,
+                        {
+                            "type": "progress",
+                            "content": {
+                                "id": msg.id,
+                                "chat_id": chat_id,
+                                **piece.progress,
+                            },
+                        },
+                    )
+
+                    if not sent:
+                        cancel_generation.set()
+                        break
+
+                    continue
+
                 if piece.content:
                     if not atts and piece.attachments:
                         atts.extend(piece.attachments)

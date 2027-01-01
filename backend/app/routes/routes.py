@@ -307,6 +307,24 @@ def _history_content(message: dict) -> str:
     return content
 
 
+async def _wait_for_pending_memory(pending: dict) -> None:
+    """Wait for a previous turn's background memorization before starting another."""
+    future = pending.get("future")
+
+    if future is None:
+        return
+
+    pending["future"] = None
+    timeout = pending.get("timeout", 60.0)
+
+    try:
+        await asyncio.to_thread(future.result, timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        logger.warning("Timed out waiting for background memorization before next turn")
+    except Exception as err:
+        logger.debug("Background memorization finished with error: %s", err)
+
+
 def _approx_tokens(text: str) -> int:
     return max(1, len(text.split()))
 
@@ -398,6 +416,7 @@ async def websocket(ws: WebSocket):
         cancel_generation: threading.Event,
         generation_done: asyncio.Event,
         execution_state: dict,
+        pending_memory: dict,
     ):
         cfg = None
         executor = None
@@ -442,6 +461,15 @@ async def websocket(ws: WebSocket):
             if executor is not None:
                 execution_state["tool_trace"] = executor.state.tool_trace or None
 
+            if executor is not None and cfg is not None and not cancel_generation.is_set():
+                pending_memory["future"] = _schedule_memorization(
+                    executor,
+                    model_name,
+                    "".join(final_parts),
+                    cfg,
+                )
+                pending_memory["timeout"] = _memory_timeout(cfg)
+
             # The sentinel is best-effort; generation_done guarantees that the
             # consumer can leave the loop even if the bounded queue drops it.
             _enqueue_generation(
@@ -454,13 +482,7 @@ async def websocket(ws: WebSocket):
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(generation_done.set)
 
-            if executor is not None and cfg is not None and not cancel_generation.is_set():
-                _schedule_memorization(
-                    executor,
-                    model_name,
-                    "".join(final_parts),
-                    cfg,
-                )
+    pending_memory: dict = {"future": None, "timeout": 60.0}
 
     try:
         while True:
@@ -592,6 +614,8 @@ async def websocket(ws: WebSocket):
 
             await websocket_manager.send_json(ws, {"type": "content", "content": msg.model_dump()})
 
+            await _wait_for_pending_memory(pending_memory)
+
             execution_state: dict = {}
             worker = threading.Thread(
                 target=producer,
@@ -602,6 +626,7 @@ async def websocket(ws: WebSocket):
                     cancel_generation,
                     generation_done,
                     execution_state,
+                    pending_memory,
                 ),
                 daemon=True,
             )

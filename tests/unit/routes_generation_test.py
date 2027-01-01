@@ -154,3 +154,39 @@ def test_schedule_memorization_registers_timeout(monkeypatch):
     assert elapsed < 0.2
     handler.return_value.register.assert_called_once()
     assert handler.return_value.register.call_args.kwargs["code"] == "MEMORY_TIMEOUT"
+
+
+def test_wait_for_pending_memory_waits_for_future():
+    import time
+    from unittest.mock import patch
+
+    future = concurrent.futures.Future()
+    pending = {"future": future, "timeout": 1.0}
+
+    def complete():
+        time.sleep(0.05)
+        future.set_result(None)
+
+    thread = threading.Thread(target=complete, daemon=True)
+    thread.start()
+
+    started = time.perf_counter()
+
+    with patch.object(routes, "ErrorHandler"):
+        asyncio.run(routes._wait_for_pending_memory(pending))
+
+    assert time.perf_counter() - started >= 0.03
+    assert pending["future"] is None
+
+
+def test_wait_for_pending_memory_is_bounded_by_timeout():
+    import time
+
+    future = concurrent.futures.Future()
+    pending = {"future": future, "timeout": 0.01}
+
+    started = time.perf_counter()
+    asyncio.run(routes._wait_for_pending_memory(pending))
+
+    assert time.perf_counter() - started < 0.2
+    assert pending["future"] is None

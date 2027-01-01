@@ -128,6 +128,51 @@ class TestMCPClientProvider:
         assert parsed["metadata"]["latency"] == 0.5
 
     @pytest.mark.asyncio
+    async def test_call_tool_reuses_persistent_client_session(self, provider):
+        response = SimpleNamespace(is_error=False, structured_content={"result": "ok"})
+
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.call_tool = AsyncMock(return_value=response)
+
+        with (
+            patch.object(module, "Client", return_value=client) as client_cls,
+            patch.object(module, "stdio_client") as stdio_client,
+        ):
+            await provider.call_tool("filesystem_read_file", {})
+            await provider.call_tool("filesystem_read_file", {})
+
+        client_cls.assert_called_once()
+        stdio_client.assert_called_once()
+        assert client.call_tool.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_call_tool_reconnects_after_failure(self, provider):
+        ok_response = SimpleNamespace(is_error=False, structured_content={"result": "ok"})
+
+        first_client = MagicMock()
+        first_client.__aenter__ = AsyncMock(return_value=first_client)
+        first_client.__aexit__ = AsyncMock(return_value=False)
+        first_client.call_tool = AsyncMock(side_effect=RuntimeError("broken"))
+
+        second_client = MagicMock()
+        second_client.__aenter__ = AsyncMock(return_value=second_client)
+        second_client.__aexit__ = AsyncMock(return_value=False)
+        second_client.call_tool = AsyncMock(return_value=ok_response)
+
+        with (
+            patch.object(module, "Client", side_effect=[first_client, second_client]) as client_cls,
+            patch.object(module, "stdio_client"),
+        ):
+            with pytest.raises(RuntimeError, match="broken"):
+                await provider.call_tool("filesystem_read_file", {})
+
+            await provider.call_tool("filesystem_read_file", {})
+
+        assert client_cls.call_count == 2
+
+    @pytest.mark.asyncio
     async def test_call_tool_accepts_unprefixed_name(self, provider):
         response = MagicMock()
         response.is_error = False

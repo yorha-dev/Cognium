@@ -1,6 +1,10 @@
 import asyncio
+import concurrent.futures
+import contextlib
+import inspect
 import json
 import os
+import threading
 import time
 import traceback
 from typing import Any
@@ -11,6 +15,46 @@ from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 DEFAULT_MCP_TIMEOUT = 30.0
+
+_mcp_loop: asyncio.AbstractEventLoop | None = None
+_mcp_loop_thread: threading.Thread | None = None
+_mcp_loop_lock = threading.Lock()
+
+
+def _get_mcp_loop() -> asyncio.AbstractEventLoop:
+    """Return the shared event loop used to keep MCP sessions alive."""
+    global _mcp_loop, _mcp_loop_thread
+
+    with _mcp_loop_lock:
+        if _mcp_loop is None or not _mcp_loop.is_running():
+            loop = asyncio.new_event_loop()
+            thread = threading.Thread(
+                target=loop.run_forever,
+                name="cognium-mcp",
+                daemon=True,
+            )
+            thread.start()
+            _mcp_loop = loop
+            _mcp_loop_thread = thread
+
+        return _mcp_loop
+
+
+async def _await_on_mcp_loop(coro):
+    """Run a coroutine on the shared MCP loop and await it from any loop."""
+    current = asyncio.get_running_loop()
+    mcp_loop = _get_mcp_loop()
+
+    if current is mcp_loop:
+        return await coro
+
+    future = asyncio.run_coroutine_threadsafe(coro, mcp_loop)
+
+    return await asyncio.wrap_future(future)
+
+
+def _submit_to_mcp_loop(coro) -> concurrent.futures.Future:
+    return asyncio.run_coroutine_threadsafe(coro, _get_mcp_loop())
 
 
 def _mcp_timeout() -> float:
@@ -46,16 +90,66 @@ class MCPClientProvider:
             args=[server_script],
         )
         self._server_name = name
+        self._client: Any = None
+        self._client_stack: contextlib.AsyncExitStack | None = None
+        self._session_lock: asyncio.Lock | None = None
 
-    async def initialize(self):
-        async with Client(
-            stdio_client(self._server_params),
-            read_timeout_seconds=self._timeout,
-        ) as client:
+    def _get_session_lock(self) -> asyncio.Lock:
+        if self._session_lock is None:
+            self._session_lock = asyncio.Lock()
+
+        return self._session_lock
+
+    async def _ensure_connected(self):
+        """Open a persistent MCP client session if one is not active."""
+        async with self._get_session_lock():
+            if self._client is not None:
+                return self._client
+
+            stack = contextlib.AsyncExitStack()
+
+            try:
+                client = await stack.enter_async_context(
+                    Client(
+                        stdio_client(self._server_params),
+                        read_timeout_seconds=self._timeout,
+                    )
+                )
+            except Exception:
+                await stack.aclose()
+                raise
+
+            self._client_stack = stack
+            self._client = client
+
+            return client
+
+    async def _disconnect(self) -> None:
+        async with self._get_session_lock():
+            stack = self._client_stack
+            self._client_stack = None
+            self._client = None
+
+        if stack is not None:
+            with contextlib.suppress(Exception):
+                await stack.aclose()
+
+    async def _initialize_coro(self):
+        try:
+            client = await self._ensure_connected()
             self._tools = await asyncio.wait_for(
                 client.list_tools(),
                 timeout=self._timeout,
             )
+        except Exception:
+            await self._disconnect()
+            raise
+
+    async def initialize(self):
+        return await _await_on_mcp_loop(self._initialize_coro())
+
+    async def close(self) -> None:
+        await _await_on_mcp_loop(self._disconnect())
 
     @property
     def server_name(self) -> str:
@@ -102,18 +196,15 @@ class MCPClientProvider:
 
         return schemas
 
-    async def call_tool(self, tool_name: str, tool_args: dict):
-        t_init = time.perf_counter()
-
+    async def _call_tool_coro(self, tool_name: str, tool_args: dict):
         prefix = f"{self._server_name}_"
 
         real_name = tool_name[len(prefix) :] if tool_name.startswith(prefix) else tool_name
 
-        async with Client(
-            stdio_client(self._server_params),
-            read_timeout_seconds=self._timeout,
-        ) as client:
-            response = await asyncio.wait_for(
+        client = await self._ensure_connected()
+
+        try:
+            return await asyncio.wait_for(
                 client.call_tool(
                     real_name,
                     tool_args,
@@ -121,6 +212,15 @@ class MCPClientProvider:
                 ),
                 timeout=self._timeout,
             )
+        except Exception:
+            # Drop the broken session so the next call reconnects cleanly.
+            await self._disconnect()
+            raise
+
+    async def call_tool(self, tool_name: str, tool_args: dict):
+        t_init = time.perf_counter()
+
+        response = await _await_on_mcp_loop(self._call_tool_coro(tool_name, tool_args))
 
         if getattr(response, "is_error", False):
             raise RuntimeError(f"MCP tool '{tool_name}' returned an error")
@@ -218,6 +318,7 @@ class MCPClientRegistry:
 
             return
 
+        old_providers = list(self._providers)
         new_providers = []
 
         for server in servers:
@@ -265,3 +366,17 @@ class MCPClientRegistry:
             new_providers.append(provider)
 
         self._providers = new_providers
+
+        for provider in old_providers:
+            close = getattr(provider, "close", None)
+
+            if not callable(close):
+                continue
+
+            try:
+                result = close()
+
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                pass

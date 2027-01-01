@@ -303,29 +303,34 @@ class AgentExcutor:
 
                     tool_content = self._tool_response_content(tool_response)
 
-                    if tool_response:
-                        if (
-                            tool_name == "generate_image"
-                            and isinstance(tool_content, dict)
-                            and tool_content.get("image_name")
-                        ):
-                            att_names.append({"name": tool_content["image_name"]})
+                    if (
+                        tool_name == "generate_image"
+                        and isinstance(tool_content, dict)
+                        and tool_content.get("image_name")
+                    ):
+                        att_names.append({"name": tool_content["image_name"]})
 
-                        # Add tool response class to handle different templates.
-                        # Long outputs are truncated to protect the context window.
+                    if isinstance(tool_content, (dict, list)):
+                        tool_response_text = json.dumps(tool_content, ensure_ascii=False)
+                    elif tool_content is None:
+                        tool_response_text = ""
+                    else:
                         tool_response_text = str(tool_content)
 
-                        if len(tool_response_text) > max_tool_response_chars:
-                            tool_response_text = (
-                                tool_response_text[:max_tool_response_chars] + "... [truncated]"
-                            )
-
-                        self.state.messages.append(
-                            {
-                                "role": "assistant",
-                                "content": f"Tool response: {tool_response_text}",
-                            }
+                    # Long outputs are truncated to protect the context window.
+                    if len(tool_response_text) > max_tool_response_chars:
+                        tool_response_text = (
+                            tool_response_text[:max_tool_response_chars] + "... [truncated]"
                         )
+
+                    # Always feed the tool outcome back to the model, even when empty,
+                    # so it does not repeat the same call indefinitely.
+                    self.state.messages.append(
+                        {
+                            "role": "assistant",
+                            "content": f"Tool response: {tool_response_text}",
+                        }
+                    )
 
             except Exception as err:
                 ErrorHandler().register(

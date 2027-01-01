@@ -685,6 +685,47 @@ def test_process_yields_content_with_final_stop_chunk(executor, provider):
     assert [item.content for item in result] == ["Last answer"]
 
 
+def test_process_keeps_empty_tool_response(executor, provider):
+    tool_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "x"}})}
+    )
+    answer_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "answer", "parameters": {}})}
+    )
+
+    executor.decide = Mock(side_effect=[tool_decision, answer_decision])
+    executor.exec_tool = Mock(return_value=json.dumps({"content": None}))
+    provider.generate.return_value = iter([])
+
+    list(executor.process("test-model", [{"role": "user", "content": "Search"}]))
+
+    assert any(message.get("content") == "Tool response: " for message in executor.state.messages)
+
+
+def test_process_serializes_dict_tool_response_as_json(executor, provider):
+    tool_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "x"}})}
+    )
+    answer_decision = SimpleNamespace(
+        content={"content": json.dumps({"tool_name": "answer", "parameters": {}})}
+    )
+
+    executor.decide = Mock(side_effect=[tool_decision, answer_decision])
+    executor.exec_tool = Mock(return_value=json.dumps({"content": {"key": "value"}}))
+    provider.generate.return_value = iter([])
+
+    list(executor.process("test-model", [{"role": "user", "content": "Search"}]))
+
+    tool_messages = [
+        message["content"]
+        for message in executor.state.messages
+        if message.get("content", "").startswith("Tool response: ")
+    ]
+
+    assert len(tool_messages) == 1
+    assert json.loads(tool_messages[0].removeprefix("Tool response: ")) == {"key": "value"}
+
+
 def test_process_truncates_long_tool_response(executor, provider):
     tool_decision = SimpleNamespace(
         content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "Cognium"}})}

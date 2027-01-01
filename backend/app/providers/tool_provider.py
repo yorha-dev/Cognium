@@ -29,7 +29,11 @@ from file_handlers.file_extractor import Extractor
 
 from providers.ai_provider import AIRegistry
 from providers.llamacpp.llamacpp_provider import LlamacppEmbedProvider, LlamacppProvider
-from providers.web_fetch_provider import WebFetchProvider, WebFetchRegistry
+from providers.web_fetch_provider import (
+    FetchCanceledError,
+    WebFetchProvider,
+    WebFetchRegistry,
+)
 from providers.web_search_provider import WebSearchProvider, WebSearchRegistry
 
 _document_locks: dict[int, threading.RLock] = {}
@@ -105,6 +109,12 @@ def _run_with_timeout(
     cancel_event: threading.Event | None = None,
     **kwargs: Any,
 ) -> Any:
+    """Run ``func`` in a worker thread with a wall-clock timeout.
+
+    Cancellation is cooperative: the worker thread cannot be killed from the
+    outside, so long-running work should check ``cancel_event`` and return
+    early. The timeout still releases the caller.
+    """
     if timeout <= 0:
         return func(*args, **kwargs)
 
@@ -231,6 +241,18 @@ class RagTool(Tool):
         file_name = kwargs.get("file_name")
         query = kwargs.get("query")
         top_k = _positive_top_k(kwargs.get("top_k"))
+        cancel_event = kwargs.get("cancel_event")
+
+        if not isinstance(cancel_event, threading.Event):
+            cancel_event = None
+
+        if cancel_event is not None and cancel_event.is_set():
+            return json.dumps(
+                {
+                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
+                    "content": "RAG search canceled.",
+                }
+            )
 
         if not isinstance(file_name, str) or not file_name.strip():
             return json.dumps(
@@ -315,6 +337,17 @@ class RagTool(Tool):
                                 chunk.embedding = embedding
                         else:
                             for chunk in chunks:
+                                if cancel_event is not None and cancel_event.is_set():
+                                    return json.dumps(
+                                        {
+                                            "metadata": {
+                                                "document": file_name,
+                                                "latency": time.perf_counter() - t_init,
+                                            },
+                                            "content": "RAG search canceled.",
+                                        }
+                                    )
+
                                 chunk.embedding = embedder.generate(
                                     emb_model_name,
                                     text=chunk.text,
@@ -561,6 +594,17 @@ class SummarizeTool(Tool):
             )
 
             refined_summary += "\n"
+
+            if cancel_event.is_set():
+                return json.dumps(
+                    {
+                        "metadata": {
+                            "file_name": doc.name,
+                            "latency": time.perf_counter() - t_init,
+                        },
+                        "content": "Document summarization canceled.",
+                    }
+                )
         except TimeoutError as err:
             ErrorHandler().register(
                 category=ErrorCategory.INFERENCE,
@@ -647,6 +691,19 @@ class WebSearchTool(Tool):
                 }
             )
 
+        cancel_event = kwargs.get("cancel_event")
+
+        if not isinstance(cancel_event, threading.Event):
+            cancel_event = None
+
+        if cancel_event is not None and cancel_event.is_set():
+            return json.dumps(
+                {
+                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
+                    "content": "Web search canceled.",
+                }
+            )
+
         try:
             max_results = int(max_results)
         except (TypeError, ValueError):
@@ -663,17 +720,20 @@ class WebSearchTool(Tool):
                 }
             )
 
-        cancel_event = kwargs.get("cancel_event")
+        def run_search():
+            if cancel_event is None:
+                return web_engine.search(query=query, max_results=max_results)
 
-        if not isinstance(cancel_event, threading.Event):
-            cancel_event = None
+            return web_engine.search(
+                query=query,
+                max_results=max_results,
+                cancel_event=cancel_event,
+            )
 
         try:
             result = _run_with_timeout(
-                web_engine.search,
+                run_search,
                 WEB_SEARCH_TIMEOUT,
-                query=query,
-                max_results=max_results,
                 cancel_event=cancel_event,
             )
         except TimeoutError as err:
@@ -708,6 +768,14 @@ class WebSearchTool(Tool):
                 {
                     "metadata": {"query": query, "latency": time.perf_counter() - t_init},
                     "content": "Web search failed.",
+                }
+            )
+
+        if cancel_event is not None and cancel_event.is_set():
+            return json.dumps(
+                {
+                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
+                    "content": "Web search canceled.",
                 }
             )
 
@@ -769,6 +837,19 @@ class WebFetchTool(Tool):
                 }
             )
 
+        cancel_event = kwargs.get("cancel_event")
+
+        if not isinstance(cancel_event, threading.Event):
+            cancel_event = None
+
+        if cancel_event is not None and cancel_event.is_set():
+            return json.dumps(
+                {
+                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
+                    "content": "Web fetch canceled.",
+                }
+            )
+
         if not isinstance(engine, WebFetchProvider):
             return json.dumps(
                 {
@@ -777,11 +858,24 @@ class WebFetchTool(Tool):
                 }
             )
 
+        def run_fetch():
+            if cancel_event is None:
+                return engine.fetch(url=url)
+
+            return engine.fetch(url=url, cancel_event=cancel_event)
+
         try:
             content = _run_with_timeout(
-                engine.fetch,
+                run_fetch,
                 WEB_FETCH_TIMEOUT,
-                url=url,
+                cancel_event=cancel_event,
+            )
+        except FetchCanceledError:
+            return json.dumps(
+                {
+                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
+                    "content": "Web fetch canceled.",
+                }
             )
         except TimeoutError as err:
             ErrorHandler().register(
@@ -815,6 +909,14 @@ class WebFetchTool(Tool):
                 {
                     "metadata": {"url": url, "latency": time.perf_counter() - t_init},
                     "content": "Failed to fetch URL.",
+                }
+            )
+
+        if cancel_event is not None and cancel_event.is_set():
+            return json.dumps(
+                {
+                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
+                    "content": "Web fetch canceled.",
                 }
             )
 

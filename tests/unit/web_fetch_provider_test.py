@@ -139,3 +139,13 @@ def test_ssl_context_is_cached(monkeypatch):
 
     assert first is second
     factory.assert_called_once()
+
+
+def test_fetch_url_checks_cancel_event(monkeypatch):
+    import threading
+
+    cancel_event = threading.Event()
+    cancel_event.set()
+
+    with pytest.raises(module.FetchCanceledError):
+        module.TrafilaturaWebFetch()._fetch_url("https://example.com", cancel_event=cancel_event)

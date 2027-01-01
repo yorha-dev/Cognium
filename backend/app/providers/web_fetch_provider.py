@@ -172,15 +172,25 @@ def _decompress(raw_page: bytes, encoding: str) -> bytes:
     return raw_page
 
 
+class FetchCanceledError(Exception):
+    """Raised when a fetch is canceled through its cancel_event."""
+
+
 class TrafilaturaWebFetch(WebFetchProvider):
     @property
     def name(self) -> str:
         return "trafilatura"
 
-    def _fetch_url(self, url: str) -> str:
+    @staticmethod
+    def _check_cancel(cancel_event) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise FetchCanceledError("Web fetch canceled")
+
+    def _fetch_url(self, url: str, cancel_event=None) -> str:
         current_url = url
 
         for _ in range(MAX_REDIRECTS + 1):
+            self._check_cancel(cancel_event)
             parsed, hostname, _ = _parse_url(current_url)
             ip, port = _resolve_public_url(current_url)
 
@@ -210,8 +220,10 @@ class TrafilaturaWebFetch(WebFetchProvider):
                     )
 
                 try:
+                    self._check_cancel(cancel_event)
                     connection.request("GET", _request_path(parsed), headers=headers)
                     response = connection.getresponse()
+                    self._check_cancel(cancel_event)
 
                     if response.status in (301, 302, 303, 307, 308):
                         location = response.getheader("Location")
@@ -261,11 +273,15 @@ class TrafilaturaWebFetch(WebFetchProvider):
             return "URL not found"
 
         url = kwargs["url"]
+        cancel_event = kwargs.get("cancel_event")
+        self._check_cancel(cancel_event)
 
         try:
-            html_page = self._fetch_url(url)
+            html_page = self._fetch_url(url, cancel_event=cancel_event)
         except ValueError:
             return "URL not permitted"
+
+        self._check_cancel(cancel_event)
 
         extracted_content = extract(
             html_page, with_metadata=True, output_format="json", include_comments=False

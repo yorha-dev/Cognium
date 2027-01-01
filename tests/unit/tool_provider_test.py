@@ -777,3 +777,36 @@ def test_web_fetch_timeout_returns_structured_error(monkeypatch):
     assert result["content"] == "Web fetch timed out."
     handler.return_value.register.assert_called_once()
     assert handler.return_value.register.call_args.kwargs["code"] == "WEB_FETCH_TIMEOUT"
+
+
+def test_tools_return_canceled_when_cancel_event_is_set():
+    import threading
+
+    cancel_event = threading.Event()
+    cancel_event.set()
+
+    rag = json.loads(
+        tool_provider.RagTool().exec(file_name="file.txt", query="test", cancel_event=cancel_event)
+    )
+    search = json.loads(
+        tool_provider.WebSearchTool().exec(query="Cognium", cancel_event=cancel_event)
+    )
+    fetch = json.loads(
+        tool_provider.WebFetchTool().exec(url="https://example.com", cancel_event=cancel_event)
+    )
+
+    assert rag["content"] == "RAG search canceled."
+    assert search["content"] == "Web search canceled."
+    assert fetch["content"] == "Web fetch canceled."
+
+
+def test_web_fetch_tool_handles_provider_cancellation():
+    engine = MagicMock(spec=tool_provider.WebFetchProvider)
+    engine.fetch.side_effect = tool_provider.FetchCanceledError("canceled")
+
+    with patch.object(tool_provider, "WebFetchRegistry") as registry:
+        registry.return_value.get.return_value = engine
+
+        result = json.loads(tool_provider.WebFetchTool().exec(url="https://example.com"))
+
+    assert result["content"] == "Web fetch canceled."

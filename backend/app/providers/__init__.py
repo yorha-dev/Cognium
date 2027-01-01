@@ -2,6 +2,7 @@ from .ai_provider import AIProvider, AIRegistry, ModelResponse
 from .image_gen import SDCppProvider
 from .llamacpp.llamacpp_provider import LlamacppEmbedProvider, LlamacppProvider
 from .mcp_provider import MCPClientProvider, MCPClientRegistry
+from .openai_compat.openai_provider import OpenAICompatProvider
 from .stt import STTProvider, STTRegistry, WhispercppProvider
 from .tool_provider import (
     ImageGenTool,
@@ -33,6 +34,7 @@ async def bootstrap():
 
     ai_registry.register(LlamacppProvider())
     ai_registry.register(LlamacppEmbedProvider())
+    ai_registry.register(OpenAICompatProvider())
     ai_registry.register(SDCppProvider())
 
     # TTS Registry

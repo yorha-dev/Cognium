@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -35,6 +36,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, Response
 from file_handlers.file_extractor import TEXT_EXTENSIONS
 from providers import (
+    AIRegistry,
     LlamacppProvider,
     MCPClientRegistry,
     STTProvider,
@@ -293,6 +295,21 @@ def _schedule_memorization(executor, model_name: str, final_answer: str, cfg: di
     return future
 
 
+def _selected_text_provider_name(cfg: dict) -> str:
+    provider_name = cfg.get("llm_provider", "llamacpp")
+
+    if not isinstance(provider_name, str) or not provider_name.strip():
+        return "llamacpp"
+
+    return provider_name.strip()
+
+
+def _valid_remote_model_name(model_name: str) -> bool:
+    pattern = r"^[A-Za-z0-9][A-Za-z0-9._:-]*(?:/[A-Za-z0-9][A-Za-z0-9._:-]*)*$"
+
+    return bool(re.fullmatch(pattern, model_name))
+
+
 def _history_content(message: dict) -> str:
     content = message.get("content", "")
 
@@ -513,19 +530,31 @@ async def websocket(ws: WebSocket):
                 )
                 continue
 
-            if model_name != os.path.basename(model_name) or ".." in model_name:
+            provider_name = _selected_text_provider_name(cfg)
+            provider = AIRegistry().get(provider_name)
+            local_models = getattr(provider, "local_models", True)
+
+            if local_models:
+                if model_name != os.path.basename(model_name) or ".." in model_name:
+                    await _send_ws_error(
+                        ws,
+                        "MODEL_INVALID",
+                        "Model name is invalid.",
+                    )
+                    continue
+
+                if not os.path.isdir(os.path.join(MODELS_PATH, "Text", model_name)):
+                    await _send_ws_error(
+                        ws,
+                        "MODEL_NOT_FOUND",
+                        f"Model '{model_name}' was not found.",
+                    )
+                    continue
+            elif not _valid_remote_model_name(model_name):
                 await _send_ws_error(
                     ws,
                     "MODEL_INVALID",
                     "Model name is invalid.",
-                )
-                continue
-
-            if not os.path.isdir(os.path.join(MODELS_PATH, "Text", model_name)):
-                await _send_ws_error(
-                    ws,
-                    "MODEL_NOT_FOUND",
-                    f"Model '{model_name}' was not found.",
                 )
                 continue
 
@@ -1004,14 +1033,52 @@ async def delete_file(file_name: str = Body(..., embed=True)):
     return {"detail": f"File {file_name} deleted"}
 
 
-@router.get("/models/{model_type}")
-async def get_models(model_type: str):
+@router.get("/models/providers/{model_type}")
+async def get_model_providers(model_type: str):
     canonical_model_type = ALLOWED_MODEL_TYPES.get(model_type.lower())
 
     if canonical_model_type is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported model type: {model_type}"
         )
+
+    providers = [
+        provider.name
+        for provider in AIRegistry().values()
+        if str(getattr(provider, "model_type", "text")).lower() == canonical_model_type.lower()
+    ]
+
+    return {"providers": providers}
+
+
+@router.get("/models/{model_type}")
+async def get_models(model_type: str, provider: str | None = None):
+    canonical_model_type = ALLOWED_MODEL_TYPES.get(model_type.lower())
+
+    if canonical_model_type is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported model type: {model_type}"
+        )
+
+    if provider:
+        ai_provider = AIRegistry().get(provider)
+
+        if (
+            ai_provider is None
+            or str(getattr(ai_provider, "model_type", "text")).lower()
+            != canonical_model_type.lower()
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Provider '{provider}' does not serve {model_type} models",
+            )
+
+        list_models = getattr(ai_provider, "list_models", None)
+
+        if callable(list_models):
+            models = await asyncio.to_thread(list_models)
+
+            return {"models": models, "provider": provider}
 
     models = []
 

@@ -35,6 +35,7 @@ Cognium is a local-first AI assistant platform designed to run LLM inference, ma
 ## Features
 
 - Local LLM inference
+- OpenAI-compatible API inference (local models, hosted APIs and gateways)
 - Chat history
 - Streaming responses
 - PostgreSQL integration
@@ -112,6 +113,14 @@ The `DATA` directory is automatically created, but a custom path can be configur
 - **`DB_SQLITE_MODE`**: SQLite mode when `DB_PERSISTENT` is false. Use `memory` for an in-memory database or `file` for a local SQLite file with WAL. (Default is memory)
 - **`DB_SQLITE_PATH`**: Optional path for the SQLite file when `DB_SQLITE_MODE=file`. (Default is `DATA/cognium.sqlite`)
 - **`EMBEDDING_DIM`**: Embedding vector dimension used by the database schema. It must match the selected embedding model. (Default is 1024)
+- **`OPENAI_API_KEY`** or **`COGNIUM_OPENAI_API_KEY`**: Optional API key for the OpenAI-compatible provider. It is only read from the environment and is never stored in `config.json`.
+
+## LLM providers
+
+- `llm_provider` selects the text inference provider. Supported values include `llamacpp` (default) and `openai`.
+- The `openai` provider talks to any OpenAI-compatible `/chat/completions` API. Configure `openai_base_url` (for example, `https://api.openai.com/v1` or a local server URL) and `openai_timeout`.
+- Image attachments are sent as multimodal `image_url` parts when the selected model supports vision. Use `openai_vision_models` with a comma-separated list of model IDs to override the built-in model-name heuristic.
+- `GET /models/providers/{type}` lists registered providers for a model type; `GET /models/{type}?provider=<name>` lists models from a provider that supports remote discovery.
 
 ## Database notes
 - `SQLModel.metadata.create_all()` creates missing tables but does not migrate existing schemas.

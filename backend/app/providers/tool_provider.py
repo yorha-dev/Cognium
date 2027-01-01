@@ -532,7 +532,13 @@ class SummarizeTool(SingletonTool):
             ),
         }
 
-        model = AIRegistry().get("llamacpp")
+        cfg = check_cfg_file()
+        provider_name = cfg.get("llm_provider", "llamacpp")
+
+        if not isinstance(provider_name, str) or not provider_name.strip():
+            provider_name = "llamacpp"
+
+        model = AIRegistry().get(provider_name.strip())
 
         if model is None:
             return _tool_result(
@@ -540,7 +546,6 @@ class SummarizeTool(SingletonTool):
                 {"file_name": doc.name, "latency": time.perf_counter() - t_init},
             )
 
-        cfg = check_cfg_file()
         model_name = cfg.get("llm_model")
 
         if not model_name:

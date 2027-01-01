@@ -35,7 +35,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "sys_prt": (
         "You are an Artificial inteligence assistant built to answer in the question`s language."
     ),
+    "llm_provider": "llamacpp",
     "llm_model": "",
+    "openai_base_url": "https://api.openai.com/v1",
+    "openai_timeout": 300.0,
+    "openai_vision_models": "",
     "embedding_model": "",
     "diffusion_model": "",
     "temp": 0.8,
@@ -69,7 +73,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 _CONFIG_STR_LIMITS = {
     "sys_prt": 50_000,
+    "llm_provider": 255,
     "llm_model": 255,
+    "openai_base_url": 500,
+    "openai_vision_models": 2000,
     "embedding_model": 255,
     "diffusion_model": 255,
     "stt_model": 255,
@@ -103,6 +110,7 @@ _CONFIG_FLOAT_RANGES = {
     "min_p": (0.0, 1.0),
     "tts_speed": (0.5, 2.0),
     "memory_timeout": (0.1, 3600.0),
+    "openai_timeout": (1.0, 3600.0),
 }
 
 

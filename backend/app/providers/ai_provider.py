@@ -18,6 +18,9 @@ class AIProvider(ABC):
     _model: Any = None
     _load_failed = False
 
+    model_type = "text"
+    local_models = True
+
     def _get_model_lock(self) -> threading.RLock:
         lock = getattr(self, "_lock", None)
 
@@ -88,6 +91,9 @@ class AIRegistry:
     @property
     def providers(self):
         return self._providers.keys()
+
+    def values(self) -> list[AIProvider]:
+        return list(self._providers.values())
 
     def get(self, provider_name: str) -> AIProvider | None:
         if not self._providers.get(provider_name, None):

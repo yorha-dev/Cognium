@@ -372,6 +372,7 @@ class LlamacppProvider(AIProvider):
 
 class LlamacppEmbedProvider(AIProvider):
     _instance = None
+    model_type = "embedding"
 
     def __new__(cls):
         if cls._instance is None:

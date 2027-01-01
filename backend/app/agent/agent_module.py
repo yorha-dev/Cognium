@@ -9,6 +9,7 @@ from enum import Enum
 from typing import Any
 from uuid import uuid4
 
+from config import check_cfg_file
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from providers import AIProvider, AIRegistry, MCPClientRegistry, ToolRegistry
 
@@ -87,10 +88,19 @@ class AgentState:
     tool_trace: str = ""
 
 
+def resolve_text_provider_name() -> str:
+    provider_name = check_cfg_file().get("llm_provider", "llamacpp")
+
+    if not isinstance(provider_name, str) or not provider_name.strip():
+        return "llamacpp"
+
+    return provider_name.strip()
+
+
 class AgentExcutor:
     def __init__(self):
         self.state = AgentState()
-        self.provider = AIRegistry().get("llamacpp")
+        self.provider = AIRegistry().get(resolve_text_provider_name())
 
         if self.provider is None:
             raise RuntimeError("Text model provider is not registered")

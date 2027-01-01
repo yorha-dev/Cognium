@@ -30,7 +30,11 @@ class MsgModelRequest(BaseModel):
 
 class ConfigRequest(BaseModel):
     sys_prt: str = Field(max_length=50_000)
+    llm_provider: str = Field(default="llamacpp", max_length=255)
     llm_model: str = Field(max_length=255)
+    openai_base_url: str = Field(default="https://api.openai.com/v1", max_length=500)
+    openai_timeout: float = Field(default=300.0, ge=1.0, le=3600.0)
+    openai_vision_models: str = Field(default="", max_length=2000)
     embedding_model: str = Field(max_length=255)
     diffusion_model: str = Field(max_length=255)
     temp: float = Field(ge=0.0, le=2.0)

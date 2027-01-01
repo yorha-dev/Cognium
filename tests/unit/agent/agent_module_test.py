@@ -53,6 +53,22 @@ def executor(provider, memory, tool_registry, mcp_registry):
         return instance
 
 
+def test_executor_uses_configured_text_provider(provider, memory, tool_registry, mcp_registry):
+    with (
+        patch.object(agent_module, "AIRegistry") as ai_registry,
+        patch.object(agent_module, "ToolRegistry"),
+        patch.object(agent_module, "MCPClientRegistry"),
+        patch.object(agent_module, "AgentMemory", return_value=memory),
+        patch.object(agent_module, "check_cfg_file", return_value={"llm_provider": "openai"}),
+    ):
+        ai_registry.return_value.get.return_value = provider
+
+        executor = AgentExcutor()
+
+    assert executor.provider is provider
+    ai_registry.return_value.get.assert_called_once_with("openai")
+
+
 @pytest.fixture
 def inference_response():
     return SimpleNamespace(

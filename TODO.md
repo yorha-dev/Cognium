@@ -28,5 +28,6 @@
 - [✅] Add MCP integration
 - [ ] Add other providers
     - [✅] Llama.cpp
+    - [✅] OpenAI-compatible API
     - [ ] ONNX
     - [ ] Transformers

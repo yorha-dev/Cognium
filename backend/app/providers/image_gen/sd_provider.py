@@ -10,6 +10,7 @@ from providers.ai_provider import AIProvider
 class SDCppProvider(AIProvider):
     _instance = None
     _suports = ["image"]
+    model_type = "image"
 
     def __new__(cls):
         if cls._instance is None:

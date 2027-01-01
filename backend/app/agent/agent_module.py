@@ -270,18 +270,36 @@ class AgentExcutor:
                     self.state.messages.append(decision_content)
 
                     # Execute pseudo-tools here
-                    if tool_name == "memory_retrieval":
-                        if memory_enabled:
-                            tool_response = self.memory.memory_retrieval(**tool_args)
+                    try:
+                        if tool_name == "memory_retrieval":
+                            if memory_enabled:
+                                tool_response = self.memory.memory_retrieval(**tool_args)
+                            else:
+                                tool_response = json.dumps(
+                                    {
+                                        "metadata": {},
+                                        "content": "Long-term memory is disabled.",
+                                    }
+                                )
                         else:
-                            tool_response = json.dumps(
-                                {
-                                    "metadata": {},
-                                    "content": "Long-term memory is disabled.",
-                                }
-                            )
-                    else:
-                        tool_response = self.exec_tool(tool_name=tool_name, **tool_args)
+                            tool_response = self.exec_tool(tool_name=tool_name, **tool_args)
+                    except Exception as err:
+                        ErrorHandler().register(
+                            category=ErrorCategory.INFERENCE,
+                            severity=ErrorSeverity.ERROR,
+                            code="TOOL_EXECUTION_ERROR",
+                            detail=str(err),
+                            description=f"Tool '{tool_name}' execution failed.",
+                            source="agent",
+                            traceback=traceback.format_exception(err),
+                        )
+
+                        tool_response = json.dumps(
+                            {
+                                "metadata": {"tool": tool_name, "error": True},
+                                "content": f"Tool '{tool_name}' failed: {err}",
+                            }
+                        )
 
                     tool_content = self._tool_response_content(tool_response)
 

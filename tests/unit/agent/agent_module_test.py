@@ -518,6 +518,30 @@ class TestAgentExecutorProcess:
         assert result[0].content == "Image generated"
         assert result[0].attachments == [{"name": "robot.png"}]
 
+    def test_process_feeds_tool_exception_back_to_model(self, executor, provider):
+        tool_decision = SimpleNamespace(
+            content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "x"}})}
+        )
+        answer_decision = SimpleNamespace(
+            content={"content": json.dumps({"tool_name": "answer", "parameters": {}})}
+        )
+
+        executor.decide = Mock(side_effect=[tool_decision, answer_decision])
+        executor.exec_tool = Mock(side_effect=RuntimeError("boom"))
+        provider.generate.return_value = iter([])
+
+        with patch.object(agent_module, "ErrorHandler") as handler:
+            list(executor.process("test-model", [{"role": "user", "content": "Search"}]))
+
+        assert executor.state.status == AgentStatus.COMPLETED
+        handler.return_value.register.assert_called_once()
+        kwargs = handler.return_value.register.call_args.kwargs
+        assert kwargs["code"] == "TOOL_EXECUTION_ERROR"
+        assert any(
+            "Tool 'rag' failed: boom" in message.get("content", "")
+            for message in executor.state.messages
+        )
+
     def test_process_handles_memory_module_exception(self, executor, memory, provider):
         memory.decide_to_memorize.side_effect = RuntimeError("Memory error")
 

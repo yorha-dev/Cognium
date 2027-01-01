@@ -9,7 +9,7 @@ import traceback
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import datetime
-from itertools import islice
+from itertools import batched, islice
 from typing import Any
 
 import database as db
@@ -324,19 +324,38 @@ class RagTool(Tool):
 
                 try:
                     section = file.get_section()
-                    chunks = list(chunker(section))
+                    rag_cfg = check_cfg_file()
 
-                    if chunks:
+                    try:
+                        batch_size = int(rag_cfg.get("rag_embed_batch_size", 16))
+                    except (TypeError, ValueError):
+                        batch_size = 16
+
+                    batch_size = max(1, min(batch_size, 256))
+                    chunks: list[Any] = []
+
+                    for batch in batched(chunker(section), batch_size):
+                        if cancel_event is not None and cancel_event.is_set():
+                            return json.dumps(
+                                {
+                                    "metadata": {
+                                        "document": file_name,
+                                        "latency": time.perf_counter() - t_init,
+                                    },
+                                    "content": "RAG search canceled.",
+                                }
+                            )
+
                         if isinstance(embedder, LlamacppEmbedProvider):
                             embeddings = embedder.generate_batch(
                                 emb_model_name,
-                                [chunk.text for chunk in chunks],
+                                [chunk.text for chunk in batch],
                             )
 
-                            for chunk, embedding in zip(chunks, embeddings, strict=True):
+                            for chunk, embedding in zip(batch, embeddings, strict=True):
                                 chunk.embedding = embedding
                         else:
-                            for chunk in chunks:
+                            for chunk in batch:
                                 if cancel_event is not None and cancel_event.is_set():
                                     return json.dumps(
                                         {
@@ -353,6 +372,9 @@ class RagTool(Tool):
                                     text=chunk.text,
                                 )
 
+                        chunks.extend(batch)
+
+                    if chunks:
                         db.save_chunks(
                             document_id,
                             [

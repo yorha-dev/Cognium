@@ -191,6 +191,54 @@ class TestRagTool:
         assert result["content"] == []
         assert result["metadata"]["chunks"] == 0
 
+    def test_embeds_chunks_in_streamed_batches(self, document):
+        chunks = [
+            SimpleNamespace(page=0, section=0, index=index, text=f"chunk {index}")
+            for index in range(3)
+        ]
+        embedder = MagicMock(spec=tool_provider.LlamacppEmbedProvider)
+        embedder.generate_batch.side_effect = [
+            [[0.1, 0.2], [0.3, 0.4]],
+            [[0.5, 0.6]],
+        ]
+        embedder.generate.return_value = [0.9, 1.0]
+
+        with (
+            patch.object(
+                tool_provider,
+                "check_cfg_file",
+                return_value={
+                    "embedding_model": "embedding-model",
+                    "rag_embed_batch_size": 2,
+                },
+            ),
+            patch.object(tool_provider, "AIRegistry") as registry,
+            patch.object(tool_provider.db, "get_document_by_name", return_value=document),
+            patch.object(tool_provider.db, "get_chunk_models", return_value=set()),
+            patch.object(tool_provider, "Extractor") as extractor,
+            patch.object(tool_provider, "chunker", return_value=chunks),
+            patch.object(tool_provider.db, "save_chunks") as save_chunks,
+            patch.object(tool_provider.db, "chunk_similarity_search", return_value=[]),
+        ):
+            registry.return_value.get.return_value = embedder
+            extractor.get.return_value.get_section.return_value = "Section"
+
+            result = json.loads(
+                tool_provider.RagTool().exec(file_name="file.txt", query="question")
+            )
+
+        batch_calls = embedder.generate_batch.call_args_list
+
+        assert len(batch_calls) == 2
+        assert batch_calls[0].args[1] == ["chunk 0", "chunk 1"]
+        assert batch_calls[1].args[1] == ["chunk 2"]
+        assert [chunk["embedding"] for chunk in save_chunks.call_args.args[1]] == [
+            [0.1, 0.2],
+            [0.3, 0.4],
+            [0.5, 0.6],
+        ]
+        assert result["content"] == []
+
     def test_uses_default_top_k(self, document):
         embedder = MagicMock()
         embedder.generate.return_value = [0.1, 0.2]

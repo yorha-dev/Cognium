@@ -94,7 +94,9 @@ class TestDecideToMemorize:
             patch.object(memory_module.db, "search_memory") as search,
             patch.object(memory_module.db, "create_memory") as create,
         ):
-            memory.decide_to_memorize([{"role": "user", "content": "Hello"}], "test-model")
+            memory.decide_to_memorize(
+                [{"role": "user", "content": "Hello, my name is Alex."}], "test-model"
+            )
 
         search.assert_not_called()
         create.assert_not_called()
@@ -242,7 +244,9 @@ class TestDecideToMemorize:
         provider.generate.side_effect = RuntimeError("Provider failed")
 
         with pytest.raises(RuntimeError, match="Provider failed"):
-            memory.decide_to_memorize([{"role": "user", "content": "Hello"}], "test-model")
+            memory.decide_to_memorize(
+                [{"role": "user", "content": "Hello, my name is Alex."}], "test-model"
+            )
 
 
 def test_clamps_long_memo_and_uses_configured_top_k(provider, embedder):
@@ -273,6 +277,18 @@ def test_clamps_long_memo_and_uses_configured_top_k(provider, embedder):
 
     assert search.call_args.kwargs["top_k"] == 2
     assert create.call_args.kwargs["content"] == "x" * 50
+
+
+def test_skips_memorization_for_trivially_short_conversation(memory, provider):
+    with (
+        patch.object(memory_module.db, "search_memory") as search,
+        patch.object(memory_module.db, "create_memory") as create,
+    ):
+        memory.decide_to_memorize([{"role": "user", "content": "hi"}], "test-model")
+
+    provider.generate.assert_not_called()
+    search.assert_not_called()
+    create.assert_not_called()
 
 
 class TestCompareMemories:

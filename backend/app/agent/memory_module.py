@@ -35,6 +35,13 @@ class AgentMemory:
 
         self._max_memo_chars = max(50, max_chars)
 
+        try:
+            min_chars = int(from_cfg_file.get("memory_min_chars", 12))
+        except (TypeError, ValueError):
+            min_chars = 12
+
+        self._memory_min_chars = max(0, min_chars)
+
         if from_cfg_file.get("embedding_model"):
             self._emb_model_name = from_cfg_file["embedding_model"]
         else:
@@ -70,6 +77,16 @@ class AgentMemory:
 
     def decide_to_memorize(self, messages: list[dict], model_name: str, **cfg) -> None:
         if not messages:
+            return
+
+        user_text = " ".join(
+            str(message.get("content") or "")
+            for message in messages
+            if message.get("role") == "user"
+        ).strip()
+
+        if len(user_text) < self._memory_min_chars:
+            logger.debug("skipping memorization: conversation is too short")
             return
 
         ctx = [

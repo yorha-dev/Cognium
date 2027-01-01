@@ -438,6 +438,44 @@ class TestSummarizeTool:
 
         assert kwargs["code"] == "SUMMARIZE_TIMEOUT"
 
+    def test_summary_uses_provided_cancel_event(self, document):
+        import threading
+
+        model = MagicMock()
+        model.get_model_path.return_value = "/models/llama/model.gguf"
+
+        cancel_event = threading.Event()
+        cancel_event.set()
+        model.generate.side_effect = [
+            iter([SimpleNamespace(content="Part 1")]),
+            iter([SimpleNamespace(content="Final")]),
+        ]
+
+        with (
+            patch.object(tool_provider.db, "get_document_by_name", return_value=document),
+            patch.object(tool_provider.db, "get_summary", return_value=None),
+            patch.object(tool_provider, "Extractor") as extractor,
+            patch.object(tool_provider, "AIRegistry") as registry,
+            patch.object(
+                tool_provider,
+                "chunker",
+                return_value=[SimpleNamespace(text="Chunk")],
+            ),
+            patch.object(tool_provider.db, "save_summary"),
+        ):
+            extractor.get.return_value.get_section.return_value = "Section"
+            registry.return_value.get.return_value = model
+
+            result = json.loads(
+                tool_provider.SummarizeTool().exec(
+                    file_name="file.txt",
+                    cancel_event=cancel_event,
+                )
+            )
+
+        assert result["content"] == "Document summarization canceled."
+        model.generate.assert_not_called()
+
     def test_summary_first_chunk_over_limit_still_refines(self, document):
         model = MagicMock()
         model.get_model_path.return_value = "/models/llama/model.gguf"

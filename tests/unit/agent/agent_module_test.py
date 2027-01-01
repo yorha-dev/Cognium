@@ -434,6 +434,82 @@ class TestAgentExecutorProcess:
 
         memory.decide_to_memorize.assert_not_called()
 
+    def test_process_stops_when_canceled_before_start(self, executor, provider):
+        import threading
+
+        cancel_event = threading.Event()
+        cancel_event.set()
+        executor.decide = Mock()
+
+        result = list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Hello"}],
+                cancel_event=cancel_event,
+            )
+        )
+
+        assert result == []
+        assert executor.state.status == AgentStatus.CANCELED
+        executor.decide.assert_not_called()
+        provider.generate.assert_not_called()
+
+    def test_process_stops_when_canceled_during_decision(self, executor, provider):
+        import threading
+
+        cancel_event = threading.Event()
+
+        def decide_side_effect(*args, **kwargs):
+            cancel_event.set()
+            return SimpleNamespace(
+                content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "x"}})}
+            )
+
+        executor.decide = Mock(side_effect=decide_side_effect)
+        executor.exec_tool = Mock()
+
+        result = list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Search"}],
+                cancel_event=cancel_event,
+            )
+        )
+
+        assert result == []
+        assert executor.state.status == AgentStatus.CANCELED
+        executor.exec_tool.assert_not_called()
+        provider.generate.assert_not_called()
+
+    def test_process_forwards_cancel_event_to_tools(self, executor, provider):
+        import threading
+
+        cancel_event = threading.Event()
+        tool_decision = SimpleNamespace(
+            content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "x"}})}
+        )
+        answer_decision = SimpleNamespace(
+            content={"content": json.dumps({"tool_name": "answer", "parameters": {}})}
+        )
+
+        executor.decide = Mock(side_effect=[tool_decision, answer_decision])
+        executor.exec_tool = Mock(return_value=json.dumps({"content": "ok"}))
+        provider.generate.return_value = iter([])
+
+        list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Search"}],
+                cancel_event=cancel_event,
+            )
+        )
+
+        executor.exec_tool.assert_called_once_with(
+            tool_name="rag",
+            cancel_event=cancel_event,
+            query="x",
+        )
+
     def test_process_executes_local_tool(self, executor, provider):
         ctx = [{"role": "user", "content": "Search something"}]
 

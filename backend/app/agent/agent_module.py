@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 import traceback
 from dataclasses import dataclass, field
 from enum import Enum
@@ -187,9 +188,17 @@ class AgentExcutor:
     def answer(self, provider: AIProvider, **cfg):
         return provider.generate(**cfg)
 
-    def exec_tool(self, tool_name, **params):
+    def exec_tool(self, tool_name, cancel_event=None, **params):
         if not isinstance(tool_name, str) or not tool_name.strip():
             return json.dumps({"metadata": {}, "content": "Error: invalid tool name."})
+
+        if cancel_event is not None and cancel_event.is_set():
+            return json.dumps(
+                {
+                    "metadata": {"tool": tool_name, "canceled": True},
+                    "content": "Tool execution canceled.",
+                }
+            )
 
         matching = [
             mcp
@@ -207,6 +216,9 @@ class AgentExcutor:
 
         if isinstance(tool, str):
             return json.dumps({"metadata": {}, "content": tool})
+
+        if cancel_event is not None:
+            return tool.exec(cancel_event=cancel_event, **params)
 
         return tool.exec(**params)
 
@@ -238,7 +250,7 @@ class AgentExcutor:
 
         return content
 
-    def process(self, model_name: str, ctx, **cfg):
+    def process(self, model_name: str, ctx, cancel_event: threading.Event | None = None, **cfg):
         att_names = []
 
         self.state.messages = ctx
@@ -255,12 +267,21 @@ class AgentExcutor:
         max_tool_response_chars = max(100, max_tool_response_chars)
 
         while self.state.status == AgentStatus.RUNNING:
+            if cancel_event is not None and cancel_event.is_set():
+                self.state.status = AgentStatus.CANCELED
+                break
+
             if self.state.iteration >= MAX_REPETITIONS:
                 self.state.status = AgentStatus.COMPLETED
                 break
 
             try:
                 decision = self.decide(model_name, **cfg)
+
+                if cancel_event is not None and cancel_event.is_set():
+                    self.state.status = AgentStatus.CANCELED
+                    break
+
                 decision_content = decision.content if hasattr(decision, "content") else decision
 
                 if not isinstance(decision_content, dict):
@@ -280,6 +301,10 @@ class AgentExcutor:
 
                     self.state.messages.append(decision_content)
 
+                    if cancel_event is not None and cancel_event.is_set():
+                        self.state.status = AgentStatus.CANCELED
+                        break
+
                     # Execute pseudo-tools here
                     try:
                         if tool_name == "memory_retrieval":
@@ -292,6 +317,12 @@ class AgentExcutor:
                                         "content": "Long-term memory is disabled.",
                                     }
                                 )
+                        elif cancel_event is not None:
+                            tool_response = self.exec_tool(
+                                tool_name=tool_name,
+                                cancel_event=cancel_event,
+                                **tool_args,
+                            )
                         else:
                             tool_response = self.exec_tool(tool_name=tool_name, **tool_args)
                     except Exception as err:

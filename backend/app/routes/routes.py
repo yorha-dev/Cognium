@@ -329,7 +329,12 @@ async def websocket(ws: WebSocket):
         try:
             cfg = check_cfg_file()
             executor = AgentExcutor()
-            stream = executor.process(model_name, context, **cfg)
+            stream = executor.process(
+                model_name,
+                context,
+                cancel_event=cancel_generation,
+                **cfg,
+            )
 
             for chunk in stream:
                 if cancel_generation.is_set():

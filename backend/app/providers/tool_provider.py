@@ -497,7 +497,10 @@ class SummarizeTool(Tool):
         # Summarize (and extract key points) from bounded chunks using LLM.
         raw_summary = ""
         refined_summary = ""
-        cancel_event = threading.Event()
+        cancel_event = kwargs.get("cancel_event")
+
+        if not isinstance(cancel_event, threading.Event):
+            cancel_event = threading.Event()
 
         file = Extractor.get(doc.uri)
 
@@ -505,6 +508,17 @@ class SummarizeTool(Tool):
             section = file.get_section()
 
             for chunk in islice(chunker(section), max_summary_chunks):
+                if cancel_event.is_set():
+                    return json.dumps(
+                        {
+                            "metadata": {
+                                "file_name": doc.name,
+                                "latency": time.perf_counter() - t_init,
+                            },
+                            "content": "Document summarization canceled.",
+                        }
+                    )
+
                 chunk_summary = _generate_text_with_timeout(
                     model,
                     model_name,
@@ -513,6 +527,17 @@ class SummarizeTool(Tool):
                     SUMMARIZE_TIMEOUT,
                     cancel_event,
                 )
+
+                if cancel_event.is_set():
+                    return json.dumps(
+                        {
+                            "metadata": {
+                                "file_name": doc.name,
+                                "latency": time.perf_counter() - t_init,
+                            },
+                            "content": "Document summarization canceled.",
+                        }
+                    )
 
                 candidate = f"{raw_summary}{chunk_summary}\n"
 
@@ -637,12 +662,18 @@ class WebSearchTool(Tool):
                 }
             )
 
+        cancel_event = kwargs.get("cancel_event")
+
+        if not isinstance(cancel_event, threading.Event):
+            cancel_event = None
+
         try:
             result = _run_with_timeout(
                 web_engine.search,
                 WEB_SEARCH_TIMEOUT,
                 query=query,
                 max_results=max_results,
+                cancel_event=cancel_event,
             )
         except TimeoutError as err:
             ErrorHandler().register(
@@ -887,7 +918,10 @@ class ImageGenTool(Tool):
                 }
             )
 
-        cancel_event = threading.Event()
+        cancel_event = kwargs.get("cancel_event")
+
+        if not isinstance(cancel_event, threading.Event):
+            cancel_event = threading.Event()
 
         generation_kwargs = {
             "prompt": prompt,
@@ -912,6 +946,14 @@ class ImageGenTool(Tool):
                 {
                     "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
                     "content": "diffusion_model is not configured.",
+                }
+            )
+
+        if cancel_event.is_set():
+            return json.dumps(
+                {
+                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
+                    "content": "Image generation canceled.",
                 }
             )
 

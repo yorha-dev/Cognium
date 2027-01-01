@@ -271,7 +271,7 @@ class AgentMemory:
                 "content": f"""
             <new_memory>{new_mem}</new_memory>
             <current_memories>
-            {mem_content}
+            {json.dumps(mem_content, ensure_ascii=False)}
             </current_memories>
             """,
             }

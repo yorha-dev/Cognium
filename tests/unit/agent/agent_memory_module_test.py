@@ -265,6 +265,10 @@ class TestCompareMemories:
         assert "New memory" in kwargs["messages"][1]["content"]
         assert "Existing memory" in kwargs["messages"][1]["content"]
 
+        prompt = kwargs["messages"][1]["content"]
+        serialized = prompt.split("<current_memories>")[1].split("</current_memories>")[0]
+        assert json.loads(serialized) == [{"memo_id": 1, "content": "Existing memory"}]
+
 
 class TestMemoryRetrieval:
     def test_returns_serialized_memories(self, memory, embedder):

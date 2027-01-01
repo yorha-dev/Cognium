@@ -712,6 +712,31 @@ class TestAgentExecutorProcess:
         assert executor.state.status == AgentStatus.COMPLETED
         assert executor.state.iteration == 0
 
+    def test_process_uses_configured_max_iterations_and_reports_budget(self, executor, provider):
+        tool_decision = SimpleNamespace(
+            content={"content": json.dumps({"tool_name": "rag", "parameters": {"query": "x"}})}
+        )
+
+        executor.decide = Mock(return_value=tool_decision)
+        executor.exec_tool = Mock(return_value=json.dumps({"content": "result"}))
+        provider.generate.return_value = iter([])
+
+        list(
+            executor.process(
+                "test-model",
+                [{"role": "user", "content": "Search"}],
+                max_agent_iterations=1,
+            )
+        )
+
+        assert executor.decide.call_count == 1
+        assert executor.exec_tool.call_count == 1
+        assert executor.state.status == AgentStatus.COMPLETED
+        assert any(
+            "Iteration budget exhausted" in message.get("content", "")
+            for message in executor.state.messages
+        )
+
     def test_process_forwards_generation_config(self, executor, provider):
         executor.decide = Mock(
             return_value=SimpleNamespace(

@@ -50,6 +50,7 @@ DEFAULT_CONFIG = {
     "memory_enabled": False,
     "max_context_messages": 20,
     "max_tool_response_chars": 4000,
+    "max_agent_iterations": 8,
     "max_summary_chunks": 50,
     "summary_max_tokens": 1024,
     "max_summary_chars": 20000,

@@ -266,12 +266,28 @@ class AgentExcutor:
 
         max_tool_response_chars = max(100, max_tool_response_chars)
 
+        try:
+            max_iterations = int(cfg.get("max_agent_iterations", MAX_REPETITIONS))
+        except (TypeError, ValueError):
+            max_iterations = MAX_REPETITIONS
+
+        max_iterations = max(1, max_iterations)
+
         while self.state.status == AgentStatus.RUNNING:
             if cancel_event is not None and cancel_event.is_set():
                 self.state.status = AgentStatus.CANCELED
                 break
 
-            if self.state.iteration >= MAX_REPETITIONS:
+            if self.state.iteration >= max_iterations:
+                self.state.messages.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            "Iteration budget exhausted. You cannot call any more tools. "
+                            "Provide the best final answer now using the information gathered."
+                        ),
+                    }
+                )
                 self.state.status = AgentStatus.COMPLETED
                 break
 

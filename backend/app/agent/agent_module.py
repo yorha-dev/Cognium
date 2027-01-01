@@ -191,11 +191,17 @@ class AgentExcutor:
         if not isinstance(tool_name, str) or not tool_name.strip():
             return json.dumps({"metadata": {}, "content": "Error: invalid tool name."})
 
-        for mcp in self.mcp_registry.providers:
-            prefix = f"{mcp.server_name}_"
+        matching = [
+            mcp
+            for mcp in self.mcp_registry.providers
+            if isinstance(getattr(mcp, "server_name", None), str)
+            and tool_name.startswith(f"{mcp.server_name}_")
+        ]
 
-            if tool_name.startswith(prefix):
-                return asyncio.run(mcp.call_tool(tool_name, params))
+        if matching:
+            mcp = max(matching, key=lambda provider: len(provider.server_name))
+
+            return asyncio.run(mcp.call_tool(tool_name, params))
 
         tool = self.tools.get(tool_name)
 

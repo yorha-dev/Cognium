@@ -358,6 +358,22 @@ class TestAgentExecutorExecTool:
             "filesystem_read_file", {"path": "/tmp/test.txt"}
         )
 
+    def test_uses_longest_matching_mcp_prefix(self, executor, mcp_registry):
+        short_provider = MagicMock()
+        short_provider.server_name = "web"
+
+        long_provider = MagicMock()
+        long_provider.server_name = "web_search"
+
+        mcp_registry.providers = [short_provider, long_provider]
+
+        with patch.object(agent_module.asyncio, "run") as run:
+            executor.exec_tool("web_search_query", query="x")
+
+        long_provider.call_tool.assert_called_once_with("web_search_query", {"query": "x"})
+        short_provider.call_tool.assert_not_called()
+        run.assert_called_once()
+
     def test_local_tool_is_not_called_when_mcp_matches(self, executor, tool_registry, mcp_registry):
         mcp_client = MagicMock()
         mcp_client.server_name = "filesystem"

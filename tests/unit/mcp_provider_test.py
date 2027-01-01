@@ -58,6 +58,10 @@ class TestMCPClientProvider:
         with pytest.raises(ValueError):
             MCPClientProvider(name="filesystem", command="python")
 
+    def test_rejects_invalid_server_name(self):
+        with pytest.raises(ValueError):
+            MCPClientProvider(name="invalid name", command="python", server_script="server.py")
+
     def test_tools_are_none_before_initialization(self, provider):
         assert provider.tools is None
 
@@ -332,6 +336,25 @@ class TestMCPClientRegistry:
             env={"NODE_ENV": "production"},
             cwd="/srv/mcp",
         )
+
+    @pytest.mark.asyncio
+    async def test_skips_server_with_invalid_name(self, tmp_path):
+        registry = MCPClientRegistry()
+        config_dir = tmp_path / "Config"
+        config_dir.mkdir()
+        (config_dir / "mcp_config.json").write_text(
+            json.dumps({"mcpServers": [{"bad name": {"command": "python", "script": "server.py"}}]})
+        )
+
+        with (
+            patch.object(module, "PATH", (str(tmp_path), None)),
+            patch.object(module, "MCPClientProvider") as provider_cls,
+            patch.object(module, "ErrorHandler"),
+        ):
+            await registry.warmup()
+
+        provider_cls.assert_not_called()
+        assert not registry.providers
 
     @pytest.mark.asyncio
     async def test_skipped_invalid_server_is_reported(self, tmp_path):

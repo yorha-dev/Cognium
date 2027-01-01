@@ -4,6 +4,7 @@ import contextlib
 import inspect
 import json
 import os
+import re
 import threading
 import time
 import traceback
@@ -15,6 +16,7 @@ from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 DEFAULT_MCP_TIMEOUT = 30.0
+_SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
 _mcp_loop: asyncio.AbstractEventLoop | None = None
 _mcp_loop_thread: threading.Thread | None = None
@@ -79,6 +81,9 @@ class MCPClientProvider:
     ):
         if not isinstance(name, str) or not name.strip():
             raise ValueError("MCP server name is required")
+
+        if not _SERVER_NAME_PATTERN.match(name):
+            raise ValueError("MCP server name must match [A-Za-z0-9_-]+")
 
         if not isinstance(command, str) or not command.strip():
             raise ValueError("MCP server command is required")
@@ -361,6 +366,8 @@ class MCPClientRegistry:
 
                 if not isinstance(server_name, str) or not server_name.strip():
                     invalid_reason = "server name must be a non-empty string"
+                elif not _SERVER_NAME_PATTERN.match(server_name):
+                    invalid_reason = "server name must match [A-Za-z0-9_-]+"
                 elif not isinstance(settings, dict):
                     invalid_reason = "server settings must be an object"
                 else:

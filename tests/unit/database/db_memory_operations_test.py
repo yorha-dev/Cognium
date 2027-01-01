@@ -136,6 +136,20 @@ class TestSearchMemory:
 
         assert len(result) == 2
 
+    def test_filters_memories_by_embedding_model(self, db_session):
+        current = make_memory(1, "Current", [1.0, 0.0])
+        current.used_model = "active-model"
+
+        stale = make_memory(2, "Stale", [1.0, 0.0])
+        stale.used_model = "old-model"
+
+        db_session.exec.return_value.all.return_value = [current, stale]
+
+        with patch.object(operations, "CONSTRAINT", ()):
+            result = operations.search_memory([1.0, 0.0], top_k=5, used_model="active-model")
+
+        assert [item.id for item in result] == [1]
+
     def test_uses_vector_search_when_database_is_persistent(self, db_session):
         memories = [make_memory(1, "Memory", [1.0, 0.0])]
         db_session.exec.return_value.all.return_value = memories

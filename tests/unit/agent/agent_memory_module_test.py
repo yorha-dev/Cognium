@@ -275,7 +275,7 @@ class TestMemoryRetrieval:
             result = json.loads(memory.memory_retrieval("What does the user use?"))
 
         embedder.generate.assert_called_once_with("test-embedding", text="What does the user use?")
-        search.assert_called_once_with([0.1, 0.2, 0.3], top_k=5)
+        search.assert_called_once_with([0.1, 0.2, 0.3], top_k=5, used_model="test-embedding")
 
         assert result["metadata"]["query"] == "What does the user use?"
         assert result["content"] == [

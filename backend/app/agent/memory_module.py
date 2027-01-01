@@ -125,8 +125,8 @@ class AgentMemory:
             embedder = self._get_embedder()
             embed_query = embedder.generate(used_model, text=memo)
 
-            # Search for similar memories
-            mem_result = db.search_memory(embed_query, top_k=5)
+            # Search for similar memories in the same embedding space
+            mem_result = db.search_memory(embed_query, top_k=5, used_model=used_model)
 
             if mem_result:
                 # Use LLM to compare memories and see if memory will be created, updated or ignored
@@ -284,8 +284,8 @@ class AgentMemory:
         embedder = self._get_embedder()
         embed_query = embedder.generate(used_model, text=query)
 
-        # Retrieve memories from db
-        memories = db.search_memory(embed_query, top_k=5)
+        # Retrieve memories from db using the active embedding model only
+        memories = db.search_memory(embed_query, top_k=5, used_model=used_model)
 
         return json.dumps(
             {

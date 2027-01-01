@@ -111,24 +111,33 @@ def delete_memory(mem_id: int) -> bool:
         return bool(session.get(Memory, mem.id) is None)
 
 
-def search_memory(query: list[float], top_k: int) -> list[Memory]:
+def search_memory(query: list[float], top_k: int, used_model: str | None = None) -> list[Memory]:
     with session_scope() as session:
         persistent = DbConfig.DB_PERSISTENT.strip().lower() in CONSTRAINT
+        statement = select(Memory)
+
+        if used_model is not None:
+            statement = statement.where(Memory.used_model == used_model)
 
         if persistent:
             top_memories = session.exec(
-                select(Memory)
-                .order_by(
+                statement.order_by(
                     # Common use is Memory.embedding.cosine_distance(...)
                     # Used an alternative to avoid error lint on IDE
                     Memory.__table__.columns.embedding.cosine_distance(query)  # type: ignore[attr-defined]
-                )
-                .limit(top_k)
+                ).limit(top_k)
             ).all()
 
             return list(top_memories)
 
-        all_memories = session.exec(select(Memory)).all()
+        all_memories = session.exec(statement).all()
+
+        if used_model is not None:
+            all_memories = [
+                memory
+                for memory in all_memories
+                if getattr(memory, "used_model", None) == used_model
+            ]
 
         scores: list[tuple[float, Memory]] = []
 

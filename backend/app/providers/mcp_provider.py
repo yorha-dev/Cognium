@@ -3,6 +3,7 @@ import concurrent.futures
 import contextlib
 import inspect
 import json
+import logging
 import os
 import re
 import threading
@@ -14,6 +15,8 @@ from config import PATH
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MCP_TIMEOUT = 30.0
 _SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -465,5 +468,9 @@ class MCPClientRegistry:
 
                 if inspect.isawaitable(result):
                     await result
-            except Exception:
-                pass
+            except Exception as err:
+                logger.debug(
+                    "Failed to close MCP provider %s: %s",
+                    getattr(provider, "name", "unknown"),
+                    err,
+                )

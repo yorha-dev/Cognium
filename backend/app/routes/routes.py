@@ -281,8 +281,8 @@ def _schedule_memorization(executor, model_name: str, final_answer: str, cfg: di
                 source="memorize_final_answer",
                 traceback=traceback.format_exc(),
             )
-        except Exception:
-            pass
+        except Exception as err:
+            logger.debug("Background memorization failed: %s", err)
 
     threading.Thread(
         target=watch_timeout,

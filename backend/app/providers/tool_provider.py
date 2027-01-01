@@ -19,6 +19,7 @@ from config import (
     PLATFORM_SLASH,
     SUMMARIZE_TIMEOUT,
     TOOL_TIMEOUT_WORKERS,
+    WEB_FETCH_TIMEOUT,
     WEB_SEARCH_TIMEOUT,
     check_cfg_file,
 )
@@ -777,7 +778,28 @@ class WebFetchTool(Tool):
             )
 
         try:
-            content = engine.fetch(url=url)
+            content = _run_with_timeout(
+                engine.fetch,
+                WEB_FETCH_TIMEOUT,
+                url=url,
+            )
+        except TimeoutError as err:
+            ErrorHandler().register(
+                category=ErrorCategory.NETWORK,
+                severity=ErrorSeverity.ERROR,
+                code="WEB_FETCH_TIMEOUT",
+                detail=str(err),
+                description="Web fetch timed out.",
+                source="web_fetch_tool",
+                traceback=traceback.format_exc(),
+            )
+
+            return json.dumps(
+                {
+                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
+                    "content": "Web fetch timed out.",
+                }
+            )
         except Exception as err:
             ErrorHandler().register(
                 category=ErrorCategory.NETWORK,

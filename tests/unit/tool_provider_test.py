@@ -752,3 +752,28 @@ class TestToolTimeouts:
         kwargs = handler.return_value.register.call_args.kwargs
 
         assert kwargs["code"] == "IMAGE_GENERATION_TIMEOUT"
+
+
+def test_web_fetch_timeout_returns_structured_error(monkeypatch):
+    import time
+
+    engine = MagicMock(spec=tool_provider.WebFetchProvider)
+
+    def slow_fetch(*args, **kwargs):
+        time.sleep(0.2)
+        return "late"
+
+    engine.fetch.side_effect = slow_fetch
+    monkeypatch.setattr(tool_provider, "WEB_FETCH_TIMEOUT", 0.01)
+
+    with (
+        patch.object(tool_provider, "WebFetchRegistry") as registry,
+        patch.object(tool_provider, "ErrorHandler") as handler,
+    ):
+        registry.return_value.get.return_value = engine
+
+        result = json.loads(tool_provider.WebFetchTool().exec(url="https://example.com"))
+
+    assert result["content"] == "Web fetch timed out."
+    handler.return_value.register.assert_called_once()
+    assert handler.return_value.register.call_args.kwargs["code"] == "WEB_FETCH_TIMEOUT"

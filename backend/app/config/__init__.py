@@ -12,6 +12,7 @@ from .config import (
     VISION_IMAGE_CACHE_SIZE,
     VISION_IMAGE_MAX_BYTES,
     VISION_IMAGE_MAX_DIMENSION,
+    WEB_FETCH_TIMEOUT,
     WEB_SEARCH_TIMEOUT,
     DbConfig,
     check_cfg_file,

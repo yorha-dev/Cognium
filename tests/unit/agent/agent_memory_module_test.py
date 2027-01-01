@@ -245,6 +245,36 @@ class TestDecideToMemorize:
             memory.decide_to_memorize([{"role": "user", "content": "Hello"}], "test-model")
 
 
+def test_clamps_long_memo_and_uses_configured_top_k(provider, embedder):
+    with (
+        patch.object(memory_module, "AIRegistry") as registry,
+        patch.object(
+            memory_module,
+            "check_cfg_file",
+            return_value={
+                "embedding_model": "test-embedding",
+                "memory_top_k": 2,
+                "max_memory_chars": 50,
+            },
+        ),
+    ):
+        registry.return_value.get.side_effect = lambda name: (
+            embedder if name == "embedding" else MagicMock()
+        )
+        memory = AgentMemory(provider)
+
+    provider.generate.return_value = response({"memo": "x" * 200})
+
+    with (
+        patch.object(memory_module.db, "search_memory", return_value=[]) as search,
+        patch.object(memory_module.db, "create_memory") as create,
+    ):
+        memory.decide_to_memorize([{"role": "user", "content": "I prefer Python."}], "test-model")
+
+    assert search.call_args.kwargs["top_k"] == 2
+    assert create.call_args.kwargs["content"] == "x" * 50
+
+
 class TestCompareMemories:
     def test_sends_new_and_existing_memories_to_provider(self, memory, provider):
         provider.generate.return_value = response({"action": "ignore", "content": None})

@@ -21,6 +21,20 @@ class AgentMemory:
         owner = from_cfg_file.get("memory_owner", "default")
         self._owner = owner.strip() if isinstance(owner, str) and owner.strip() else "default"
 
+        try:
+            top_k = int(from_cfg_file.get("memory_top_k", 5))
+        except (TypeError, ValueError):
+            top_k = 5
+
+        self._top_k = max(1, min(top_k, 50))
+
+        try:
+            max_chars = int(from_cfg_file.get("max_memory_chars", 1000))
+        except (TypeError, ValueError):
+            max_chars = 1000
+
+        self._max_memo_chars = max(50, max_chars)
+
         if from_cfg_file.get("embedding_model"):
             self._emb_model_name = from_cfg_file["embedding_model"]
         else:
@@ -124,13 +138,15 @@ class AgentMemory:
             if not isinstance(memo, str) or not memo.strip():
                 raise ValueError("Memory memo must be a non-empty string")
 
+            memo = self._clamp_memo(memo.strip())
+
             embedder = self._get_embedder()
             embed_query = embedder.generate(used_model, text=memo)
 
             # Search for similar memories in the same embedding space and owner
             mem_result = db.search_memory(
                 embed_query,
-                top_k=5,
+                top_k=self._top_k,
                 used_model=used_model,
                 owner=self._owner,
             )
@@ -171,6 +187,11 @@ class AgentMemory:
                         if mem_id is None or not isinstance(new_content, str):
                             raise ValueError("Invalid memory update")
 
+                        new_content = self._clamp_memo(new_content.strip())
+
+                        if not new_content:
+                            raise ValueError("Invalid memory update")
+
                         embedding = embedder.generate(used_model, text=new_content)
 
                         modded = db.update_memory(
@@ -190,6 +211,11 @@ class AgentMemory:
                 elif action == "create":
                     for m in content:
                         if not isinstance(m, str) or not m.strip():
+                            raise ValueError("Invalid memory content")
+
+                        m = self._clamp_memo(m.strip())
+
+                        if not m:
                             raise ValueError("Invalid memory content")
 
                         embedding = embedder.generate(used_model, text=m)
@@ -221,6 +247,12 @@ class AgentMemory:
                     raise ValueError("Failed to save memory")
 
                 logger.info("memory created id=%s", saved.id)
+
+    def _clamp_memo(self, memo: str) -> str:
+        if len(memo) <= self._max_memo_chars:
+            return memo
+
+        return memo[: self._max_memo_chars].rstrip()
 
     def compare_memories(self, new_mem: str, memories: list, model_name: str, **cfg):
         mem_content = [{"memo_id": mem.id, "content": mem.content} for mem in memories]
@@ -303,7 +335,7 @@ class AgentMemory:
         # Retrieve memories from db using the active embedding model and owner only
         memories = db.search_memory(
             embed_query,
-            top_k=5,
+            top_k=self._top_k,
             used_model=used_model,
             owner=self._owner,
         )

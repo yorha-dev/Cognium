@@ -50,6 +50,8 @@ DEFAULT_CONFIG = {
     "memory_enabled": False,
     "memory_owner": "default",
     "memory_timeout": 60.0,
+    "memory_top_k": 5,
+    "max_memory_chars": 1000,
     "max_context_messages": 20,
     "max_tool_response_chars": 4000,
     "max_agent_iterations": 8,

@@ -79,3 +79,62 @@ def test_check_cfg_file_cache_is_path_scoped(tmp_path, monkeypatch):
 
     assert config == config_module.DEFAULT_CONFIG
     assert (second_path / "Config" / "config.json").is_file()
+
+
+def test_check_cfg_file_validates_and_fills_defaults(tmp_path, monkeypatch):
+    config_dir = tmp_path / "Config"
+    config_dir.mkdir()
+    (config_dir / "config.json").write_text(
+        json.dumps(
+            {
+                "llm_model": "custom-model",
+                "temp": "hot",
+                "top_k": 0,
+                "memory_enabled": "yes",
+                "memory_owner": "   ",
+                "max_agent_iterations": -5,
+                "max_tokens": 999999,
+                "extra_key": "preserved",
+            }
+        ),
+        encoding="UTF-8",
+    )
+    monkeypatch.setattr(config_module, "PATH", (str(tmp_path), None))
+
+    config = config_module.check_cfg_file()
+
+    assert config["llm_model"] == "custom-model"
+    assert config["temp"] == config_module.DEFAULT_CONFIG["temp"]
+    assert config["top_k"] == 1
+    assert config["memory_enabled"] is False
+    assert config["memory_owner"] == "default"
+    assert config["max_agent_iterations"] == 1
+    assert config["max_tokens"] == 131_072
+    assert (
+        config["max_tool_response_chars"] == config_module.DEFAULT_CONFIG["max_tool_response_chars"]
+    )
+    assert config["extra_key"] == "preserved"
+
+
+def test_validate_config_clamps_floats_and_ignores_booleans():
+    config = config_module.validate_config(
+        {
+            "temp": 5.0,
+            "top_p": -1.0,
+            "min_p": float("nan"),
+            "tts_speed": True,
+            "memory_timeout": 0.0,
+            "memory_enabled": 1,
+            "max_context_messages": True,
+            "rag_embed_batch_size": 1000,
+        }
+    )
+
+    assert config["temp"] == 2.0
+    assert config["top_p"] == 0.0
+    assert config["min_p"] == config_module.DEFAULT_CONFIG["min_p"]
+    assert config["tts_speed"] == config_module.DEFAULT_CONFIG["tts_speed"]
+    assert config["memory_timeout"] == 0.1
+    assert config["memory_enabled"] is False
+    assert config["max_context_messages"] == config_module.DEFAULT_CONFIG["max_context_messages"]
+    assert config["rag_embed_batch_size"] == 256

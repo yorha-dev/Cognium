@@ -1,5 +1,6 @@
 import contextlib
 import json
+import math
 import os
 import tempfile
 import threading
@@ -30,7 +31,7 @@ def _resolve_data_path(value: str | None) -> str | None:
 
 PATH = (_resolve_data_path(os.getenv("DATA_PATH")), os.path.join(ROOT, "DATA"))
 
-DEFAULT_CONFIG = {
+DEFAULT_CONFIG: dict[str, Any] = {
     "sys_prt": (
         "You are an Artificial inteligence assistant built to answer in the question`s language."
     ),
@@ -66,6 +67,107 @@ DEFAULT_CONFIG = {
 }
 
 
+_CONFIG_STR_LIMITS = {
+    "sys_prt": 50_000,
+    "llm_model": 255,
+    "embedding_model": 255,
+    "diffusion_model": 255,
+    "stt_model": 255,
+    "tts_model": 255,
+    "voice": 100,
+    "tts_provider": 255,
+    "memory_owner": 100,
+}
+_CONFIG_BOOL_KEYS = (
+    "memory_enabled",
+    "vision_history_images",
+    "exact_usage_metrics",
+)
+_CONFIG_INT_RANGES = {
+    "max_tokens": (-1, 131_072),
+    "top_k": (1, 200),
+    "max_context_messages": (1, 200),
+    "max_tool_response_chars": (100, 100_000),
+    "max_agent_iterations": (1, 100),
+    "max_summary_chunks": (1, 500),
+    "summary_max_tokens": (64, 8192),
+    "max_summary_chars": (100, 200_000),
+    "memory_top_k": (1, 50),
+    "max_memory_chars": (50, 100_000),
+    "memory_min_chars": (0, 100_000),
+    "rag_embed_batch_size": (1, 256),
+}
+_CONFIG_FLOAT_RANGES = {
+    "temp": (0.0, 2.0),
+    "top_p": (0.0, 1.0),
+    "min_p": (0.0, 1.0),
+    "tts_speed": (0.5, 2.0),
+    "memory_timeout": (0.1, 3600.0),
+}
+
+
+def validate_config(config: dict) -> dict:
+    """Return a normalized config, filling defaults and clamping known fields."""
+    validated = deepcopy(config) if isinstance(config, dict) else {}
+
+    for key, max_length in _CONFIG_STR_LIMITS.items():
+        default = DEFAULT_CONFIG[key]
+        value = validated.get(key, default)
+
+        if not isinstance(value, str) or len(value) > max_length:
+            value = default
+
+        if key == "memory_owner":
+            value = value.strip()
+
+            if not value:
+                value = default
+
+        validated[key] = value
+
+    for key in _CONFIG_BOOL_KEYS:
+        value = validated.get(key, DEFAULT_CONFIG[key])
+
+        if not isinstance(value, bool):
+            value = DEFAULT_CONFIG[key]
+
+        validated[key] = value
+
+    for key, (int_min, int_max) in _CONFIG_INT_RANGES.items():
+        default = DEFAULT_CONFIG[key]
+        raw = validated.get(key, default)
+
+        if isinstance(raw, bool):
+            int_value = int(default)
+        else:
+            try:
+                if isinstance(raw, float) and not raw.is_integer():
+                    raise ValueError
+                int_value = int(raw)
+            except (TypeError, ValueError):
+                int_value = int(default)
+
+        validated[key] = max(int_min, min(int_max, int_value))
+
+    for key, (float_min, float_max) in _CONFIG_FLOAT_RANGES.items():
+        default = DEFAULT_CONFIG[key]
+        raw = validated.get(key, default)
+
+        if isinstance(raw, bool):
+            float_value = float(default)
+        else:
+            try:
+                float_value = float(raw)
+                if not math.isfinite(float_value):
+                    raise ValueError
+            except (TypeError, ValueError):
+                float_value = float(default)
+
+        validated[key] = max(float_min, min(float_max, float_value))
+
+    return validated
+
+
 def get_data_path() -> str:
     return PATH[0] if PATH[0] else PATH[1]
 
@@ -99,6 +201,8 @@ def _cache_config(cfg_path: str, config: dict) -> None:
 def write_cfg_file(config: dict) -> None:
     """Write config.json atomically to avoid readers seeing partial content."""
     global _config_cache
+
+    config = validate_config(config)
 
     with _config_cache_lock:
         _config_cache = None
@@ -157,6 +261,7 @@ def check_cfg_file() -> dict:
         if not isinstance(config, dict):
             raise ValueError("config.json must contain a JSON object")
 
+        config = validate_config(config)
         _cache_config(cfg_path, config)
 
         return config

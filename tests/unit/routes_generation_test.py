@@ -100,3 +100,49 @@ def test_enqueue_generation_skips_when_cancelled():
         assert queue.empty()
     finally:
         stop_loop(loop, thread)
+
+
+def test_schedule_memorization_runs_in_background(monkeypatch):
+    calls = []
+
+    class Executor:
+        def memorize_final_answer(self, *args, **kwargs):
+            calls.append((args, kwargs))
+
+    routes._schedule_memorization(Executor(), "model", "answer", {"memory_timeout": 2.0})
+    import time
+
+    deadline = time.perf_counter() + 2.0
+
+    while not calls and time.perf_counter() < deadline:
+        time.sleep(0.01)
+
+    assert calls == [(("model", "answer"), {"memory_timeout": 2.0})]
+
+
+def test_schedule_memorization_registers_timeout(monkeypatch):
+    import time
+    from unittest.mock import patch
+
+    class SlowExecutor:
+        def memorize_final_answer(self, *args, **kwargs):
+            time.sleep(0.3)
+
+    with patch.object(routes, "ErrorHandler") as handler:
+        started = time.perf_counter()
+        routes._schedule_memorization(
+            SlowExecutor(),
+            "model",
+            "answer",
+            {"memory_timeout": 0.01},
+        )
+        elapsed = time.perf_counter() - started
+
+        deadline = time.perf_counter() + 1.0
+
+        while not handler.return_value.register.called and time.perf_counter() < deadline:
+            time.sleep(0.01)
+
+    assert elapsed < 0.2
+    handler.return_value.register.assert_called_once()
+    assert handler.return_value.register.call_args.kwargs["code"] == "MEMORY_TIMEOUT"

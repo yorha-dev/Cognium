@@ -49,6 +49,7 @@ DEFAULT_CONFIG = {
     "tts_provider": "kitten",
     "memory_enabled": False,
     "memory_owner": "default",
+    "memory_timeout": 60.0,
     "max_context_messages": 20,
     "max_tool_response_chars": 4000,
     "max_agent_iterations": 8,

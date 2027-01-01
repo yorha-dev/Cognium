@@ -231,6 +231,68 @@ def _generation_metrics(tokens: int, elapsed: float) -> dict:
     }
 
 
+_memory_executor: concurrent.futures.ThreadPoolExecutor | None = None
+_memory_executor_lock = threading.Lock()
+
+
+def _get_memory_executor() -> concurrent.futures.ThreadPoolExecutor:
+    global _memory_executor
+
+    with _memory_executor_lock:
+        if _memory_executor is None:
+            _memory_executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=2,
+                thread_name_prefix="cognium-memory",
+            )
+
+        return _memory_executor
+
+
+def _memory_timeout(cfg: dict) -> float:
+    try:
+        timeout = float(cfg.get("memory_timeout", 60.0))
+    except (TypeError, ValueError):
+        return 60.0
+
+    return timeout if timeout > 0 else 60.0
+
+
+def _schedule_memorization(executor, model_name: str, final_answer: str, cfg: dict):
+    """Run memorization off the producer thread with a bounded timeout."""
+    timeout = _memory_timeout(cfg)
+    future = _get_memory_executor().submit(
+        executor.memorize_final_answer,
+        model_name,
+        final_answer,
+        **cfg,
+    )
+
+    def watch_timeout():
+        try:
+            future.result(timeout=timeout)
+        except concurrent.futures.TimeoutError:
+            future.cancel()
+            ErrorHandler().register(
+                category=ErrorCategory.INFERENCE,
+                severity=ErrorSeverity.WARNING,
+                code="MEMORY_TIMEOUT",
+                detail=f"Memorization exceeded {timeout:.1f}s",
+                description="Long-term memory update timed out.",
+                source="memorize_final_answer",
+                traceback=traceback.format_exc(),
+            )
+        except Exception:
+            pass
+
+    threading.Thread(
+        target=watch_timeout,
+        name="cognium-memory-watch",
+        daemon=True,
+    ).start()
+
+    return future
+
+
 def _approx_tokens(text: str) -> int:
     return max(1, len(text.split()))
 
@@ -375,10 +437,11 @@ async def websocket(ws: WebSocket):
                 loop.call_soon_threadsafe(generation_done.set)
 
             if executor is not None and cfg is not None and not cancel_generation.is_set():
-                executor.memorize_final_answer(
+                _schedule_memorization(
+                    executor,
                     model_name,
                     "".join(final_parts),
-                    **cfg,
+                    cfg,
                 )
 
     try:

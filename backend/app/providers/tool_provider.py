@@ -17,6 +17,7 @@ from config import (
     IMAGE_GENERATION_TIMEOUT,
     PATH,
     PLATFORM_SLASH,
+    RAG_TIMEOUT,
     SUMMARIZE_TIMEOUT,
     TOOL_TIMEOUT_WORKERS,
     WEB_FETCH_TIMEOUT,
@@ -100,6 +101,24 @@ def _get_tool_timeout_executor() -> concurrent.futures.ThreadPoolExecutor:
             )
 
         return _tool_timeout_executor
+
+
+class _Deadline:
+    """Tracks a shared wall-clock budget across multiple tool operations."""
+
+    def __init__(self, timeout: float):
+        self._expires = time.monotonic() + timeout if timeout > 0 else None
+
+    def remaining(self, default: float) -> float:
+        if self._expires is None:
+            return default
+
+        remaining = self._expires - time.monotonic()
+
+        if remaining <= 0:
+            raise TimeoutError("Tool deadline exceeded")
+
+        return min(default, remaining)
 
 
 def _run_with_timeout(
@@ -301,84 +320,125 @@ class RagTool(SingletonTool):
                 "File has no id.", {"document": file_name, "latency": time.perf_counter() - t_init}
             )
 
-        with _document_lock(document_id):
-            existing_models = db.get_chunk_models(document_id)
+        deadline = _Deadline(RAG_TIMEOUT)
 
-            if existing_models and existing_models != {emb_model_name}:
-                db.delete_chunks(document_id)
-                existing_models = set()
+        try:
+            with _document_lock(document_id):
+                existing_models = db.get_chunk_models(document_id)
 
-            if not existing_models:
-                file = Extractor.get(att.uri)
+                if existing_models and existing_models != {emb_model_name}:
+                    db.delete_chunks(document_id)
+                    existing_models = set()
 
-                try:
-                    section = file.get_section()
-                    rag_cfg = check_cfg_file()
+                if not existing_models:
+                    file = Extractor.get(att.uri)
 
                     try:
-                        batch_size = int(rag_cfg.get("rag_embed_batch_size", 16))
-                    except (TypeError, ValueError):
-                        batch_size = 16
+                        section = file.get_section()
+                        rag_cfg = check_cfg_file()
 
-                    batch_size = max(1, min(batch_size, 256))
-                    chunks: list[Any] = []
+                        try:
+                            batch_size = int(rag_cfg.get("rag_embed_batch_size", 16))
+                        except (TypeError, ValueError):
+                            batch_size = 16
 
-                    for batch in batched(chunker(section), batch_size):
-                        if cancel_event is not None and cancel_event.is_set():
-                            return _tool_result(
-                                "RAG search canceled.",
-                                {
-                                    "document": file_name,
-                                    "latency": time.perf_counter() - t_init,
-                                },
-                            )
+                        batch_size = max(1, min(batch_size, 256))
+                        chunks: list[Any] = []
 
-                        if isinstance(embedder, LlamacppEmbedProvider):
-                            embeddings = embedder.generate_batch(
-                                emb_model_name,
-                                [chunk.text for chunk in batch],
-                            )
-
-                            for chunk, embedding in zip(batch, embeddings, strict=True):
-                                chunk.embedding = embedding
-                        else:
-                            for chunk in batch:
-                                if cancel_event is not None and cancel_event.is_set():
-                                    return _tool_result(
-                                        "RAG search canceled.",
-                                        {
-                                            "document": file_name,
-                                            "latency": time.perf_counter() - t_init,
-                                        },
-                                    )
-
-                                chunk.embedding = embedder.generate(
-                                    emb_model_name,
-                                    text=chunk.text,
+                        for batch in batched(chunker(section), batch_size):
+                            if cancel_event is not None and cancel_event.is_set():
+                                return _tool_result(
+                                    "RAG search canceled.",
+                                    {
+                                        "document": file_name,
+                                        "latency": time.perf_counter() - t_init,
+                                    },
                                 )
 
-                        chunks.extend(batch)
+                            if isinstance(embedder, LlamacppEmbedProvider):
 
-                    if chunks:
-                        db.save_chunks(
-                            document_id,
-                            [
-                                {
-                                    "page": chunk.page,
-                                    "section": chunk.section,
-                                    "model": emb_model_name,
-                                    "index": chunk.index,
-                                    "text": chunk.text,
-                                    "embedding": chunk.embedding,
-                                }
-                                for chunk in chunks
-                            ],
-                        )
-                finally:
-                    file.close()
+                                def embed_batch(batch=batch):
+                                    return embedder.generate_batch(
+                                        emb_model_name,
+                                        [chunk.text for chunk in batch],
+                                    )
 
-        # Generate the query embedding for search.
-        query_emb = embedder.generate(emb_model_name, text=query)
+                                embeddings = _run_with_timeout(
+                                    embed_batch,
+                                    deadline.remaining(RAG_TIMEOUT),
+                                    cancel_event=cancel_event,
+                                )
+
+                                for chunk, embedding in zip(batch, embeddings, strict=True):
+                                    chunk.embedding = embedding
+                            else:
+                                for chunk in batch:
+                                    if cancel_event is not None and cancel_event.is_set():
+                                        return _tool_result(
+                                            "RAG search canceled.",
+                                            {
+                                                "document": file_name,
+                                                "latency": time.perf_counter() - t_init,
+                                            },
+                                        )
+
+                                    def embed_chunk(chunk=chunk):
+                                        return embedder.generate(
+                                            emb_model_name,
+                                            text=chunk.text,
+                                        )
+
+                                    chunk.embedding = _run_with_timeout(
+                                        embed_chunk,
+                                        deadline.remaining(RAG_TIMEOUT),
+                                        cancel_event=cancel_event,
+                                    )
+
+                            chunks.extend(batch)
+
+                        if chunks:
+                            db.save_chunks(
+                                document_id,
+                                [
+                                    {
+                                        "page": chunk.page,
+                                        "section": chunk.section,
+                                        "model": emb_model_name,
+                                        "index": chunk.index,
+                                        "text": chunk.text,
+                                        "embedding": chunk.embedding,
+                                    }
+                                    for chunk in chunks
+                                ],
+                            )
+                    finally:
+                        file.close()
+
+            # Generate the query embedding for search.
+
+            def embed_query():
+                return embedder.generate(emb_model_name, text=query)
+
+            query_emb = _run_with_timeout(
+                embed_query,
+                deadline.remaining(RAG_TIMEOUT),
+                cancel_event=cancel_event,
+            )
+        except TimeoutError as err:
+            ErrorHandler().register(
+                category=ErrorCategory.INFERENCE,
+                severity=ErrorSeverity.ERROR,
+                code="RAG_TIMEOUT",
+                detail=str(err),
+                description="RAG search timed out.",
+                source="rag_tool",
+                traceback=traceback.format_exc(),
+            )
+
+            return _tool_result(
+                "RAG search timed out.",
+                {"document": file_name, "latency": time.perf_counter() - t_init},
+            )
 
         # Search chunks that match the query.
         candidates = db.chunk_similarity_search(document_id, query_emb, top_k)
@@ -520,6 +580,7 @@ class SummarizeTool(SingletonTool):
         if not isinstance(cancel_event, threading.Event):
             cancel_event = threading.Event()
 
+        deadline = _Deadline(SUMMARIZE_TIMEOUT)
         file = Extractor.get(doc.uri)
 
         try:
@@ -540,7 +601,7 @@ class SummarizeTool(SingletonTool):
                     model_name,
                     [command, {"role": "user", "content": chunk.text}],
                     summary_max_tokens,
-                    SUMMARIZE_TIMEOUT,
+                    deadline.remaining(SUMMARIZE_TIMEOUT),
                     cancel_event,
                 )
 
@@ -569,7 +630,7 @@ class SummarizeTool(SingletonTool):
                 model_name,
                 [command, {"role": "user", "content": raw_summary}],
                 summary_max_tokens,
-                SUMMARIZE_TIMEOUT,
+                deadline.remaining(SUMMARIZE_TIMEOUT),
                 cancel_event,
             )
 

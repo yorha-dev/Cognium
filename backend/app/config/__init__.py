@@ -6,6 +6,7 @@ from .config import (
     MODELS_PATH,
     PATH,
     PLATFORM_SLASH,
+    RAG_TIMEOUT,
     ROOT,
     SUMMARIZE_TIMEOUT,
     TOOL_TIMEOUT_WORKERS,

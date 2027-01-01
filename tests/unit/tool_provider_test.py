@@ -79,6 +79,23 @@ class TestToolRegistry:
         assert tool_provider.ToolRegistry() is tool_provider.ToolRegistry()
 
 
+def test_deadline_caps_remaining_timeout_and_expires(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(tool_provider.time, "monotonic", lambda: now[0])
+
+    deadline = tool_provider._Deadline(10.0)
+
+    assert deadline.remaining(5.0) == 5.0
+
+    now[0] = 106.0
+    assert deadline.remaining(5.0) == pytest.approx(4.0)
+
+    now[0] = 111.0
+
+    with pytest.raises(TimeoutError):
+        deadline.remaining(5.0)
+
+
 class TestRagTool:
     def test_tools_are_singletons(self):
         assert tool_provider.RagTool() is tool_provider.RagTool()
@@ -865,3 +882,41 @@ def test_web_fetch_tool_handles_provider_cancellation():
         result = json.loads(tool_provider.WebFetchTool().exec(url="https://example.com"))
 
     assert result["content"] == "Web fetch canceled."
+
+
+def test_rag_timeout_returns_structured_error(document, monkeypatch):
+    import time
+
+    embedder = MagicMock()
+
+    def slow_generate(*args, **kwargs):
+        time.sleep(0.2)
+        return [0.1, 0.2]
+
+    embedder.generate.side_effect = slow_generate
+    monkeypatch.setattr(tool_provider, "RAG_TIMEOUT", 0.01)
+
+    with (
+        patch.object(
+            tool_provider,
+            "check_cfg_file",
+            return_value={"embedding_model": "embedding-model"},
+        ),
+        patch.object(tool_provider, "AIRegistry") as registry,
+        patch.object(tool_provider.db, "get_document_by_name", return_value=document),
+        patch.object(
+            tool_provider.db,
+            "get_chunk_models",
+            return_value={"embedding-model"},
+        ),
+        patch.object(tool_provider.db, "chunk_similarity_search") as search,
+        patch.object(tool_provider, "ErrorHandler") as handler,
+    ):
+        registry.return_value.get.return_value = embedder
+
+        result = json.loads(tool_provider.RagTool().exec(file_name="file.txt", query="question"))
+
+    assert result["content"] == "RAG search timed out."
+    search.assert_not_called()
+    handler.return_value.register.assert_called_once()
+    assert handler.return_value.register.call_args.kwargs["code"] == "RAG_TIMEOUT"

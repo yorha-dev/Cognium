@@ -199,6 +199,7 @@ def _env_timeout(name: str, default: float) -> float:
 
 WEB_SEARCH_TIMEOUT = _env_timeout("WEB_SEARCH_TIMEOUT", 20.0)
 WEB_FETCH_TIMEOUT = _env_timeout("WEB_FETCH_TIMEOUT", 20.0)
+RAG_TIMEOUT = _env_timeout("RAG_TIMEOUT", 120.0)
 IMAGE_GENERATION_TIMEOUT = _env_timeout("IMAGE_GENERATION_TIMEOUT", 300.0)
 SUMMARIZE_TIMEOUT = _env_timeout("SUMMARIZE_TIMEOUT", 120.0)
 

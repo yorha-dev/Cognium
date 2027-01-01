@@ -33,7 +33,8 @@ jobs:
       - name: Verify requirements.txt
         uses: pypa/gh-action-pip-audit@v1.1.0
         with:
-          inputs: backend/requirements.txt --ignore-vuln CVE-2026-137940
+          inputs: backend/requirements.txt
+          ignore-vulns: CVE-2026-137940
 
       - name: Run bandit
         run: bandit -r .

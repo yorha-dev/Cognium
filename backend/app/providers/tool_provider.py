@@ -149,6 +149,20 @@ class Tool(ABC):
     def exec(self, **kwargs): ...
 
 
+class SingletonTool(Tool):
+    _instance = None
+
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+
+        return cls._instance
+
+
+def _tool_result(content: Any, metadata: dict[str, Any] | None = None) -> str:
+    return json.dumps({"metadata": metadata or {}, "content": content})
+
+
 class ToolRegistry:
     _instance = None
     _tools: dict[str, Tool] = {}
@@ -197,15 +211,7 @@ def _positive_top_k(value, default: int = 5) -> int:
     return max(1, min(top_k, 50))
 
 
-class RagTool(Tool):
-    _instance = None
-
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-
-        return cls._instance
-
+class RagTool(SingletonTool):
     @property
     def get_name(self) -> str:
         return "rag"
@@ -247,47 +253,36 @@ class RagTool(Tool):
             cancel_event = None
 
         if cancel_event is not None and cancel_event.is_set():
-            return json.dumps(
-                {
-                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
-                    "content": "RAG search canceled.",
-                }
+            return _tool_result(
+                "RAG search canceled.",
+                {"document": file_name, "latency": time.perf_counter() - t_init},
             )
 
         if not isinstance(file_name, str) or not file_name.strip():
-            return json.dumps(
-                {
-                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
-                    "content": "Invalid file_name.",
-                }
+            return _tool_result(
+                "Invalid file_name.",
+                {"document": file_name, "latency": time.perf_counter() - t_init},
             )
 
         if not isinstance(query, str) or not query.strip():
-            return json.dumps(
-                {
-                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
-                    "content": "Invalid query.",
-                }
+            return _tool_result(
+                "Invalid query.", {"document": file_name, "latency": time.perf_counter() - t_init}
             )
 
         embedder = AIRegistry().get("embedding")
 
         if embedder is None:
-            return json.dumps(
-                {
-                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
-                    "content": "Embedding provider is not registered.",
-                }
+            return _tool_result(
+                "Embedding provider is not registered.",
+                {"document": file_name, "latency": time.perf_counter() - t_init},
             )
 
         try:
             emb_model_name = _resolve_embedding_model_name()
         except (OSError, RuntimeError) as err:
-            return json.dumps(
-                {
-                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
-                    "content": f"Embedding model error: {err}",
-                }
+            return _tool_result(
+                f"Embedding model error: {err}",
+                {"document": file_name, "latency": time.perf_counter() - t_init},
             )
 
         # Verify if file chunks/embeddings were already saved on db.
@@ -295,21 +290,15 @@ class RagTool(Tool):
         att = db.get_document_by_name(file_name)
 
         if not att:
-            return json.dumps(
-                {
-                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
-                    "content": "File not found.",
-                }
+            return _tool_result(
+                "File not found.", {"document": file_name, "latency": time.perf_counter() - t_init}
             )
 
         document_id = att.id
 
         if document_id is None:
-            return json.dumps(
-                {
-                    "metadata": {"document": file_name, "latency": time.perf_counter() - t_init},
-                    "content": "File has no id.",
-                }
+            return _tool_result(
+                "File has no id.", {"document": file_name, "latency": time.perf_counter() - t_init}
             )
 
         with _document_lock(document_id):
@@ -336,14 +325,12 @@ class RagTool(Tool):
 
                     for batch in batched(chunker(section), batch_size):
                         if cancel_event is not None and cancel_event.is_set():
-                            return json.dumps(
+                            return _tool_result(
+                                "RAG search canceled.",
                                 {
-                                    "metadata": {
-                                        "document": file_name,
-                                        "latency": time.perf_counter() - t_init,
-                                    },
-                                    "content": "RAG search canceled.",
-                                }
+                                    "document": file_name,
+                                    "latency": time.perf_counter() - t_init,
+                                },
                             )
 
                         if isinstance(embedder, LlamacppEmbedProvider):
@@ -357,14 +344,12 @@ class RagTool(Tool):
                         else:
                             for chunk in batch:
                                 if cancel_event is not None and cancel_event.is_set():
-                                    return json.dumps(
+                                    return _tool_result(
+                                        "RAG search canceled.",
                                         {
-                                            "metadata": {
-                                                "document": file_name,
-                                                "latency": time.perf_counter() - t_init,
-                                            },
-                                            "content": "RAG search canceled.",
-                                        }
+                                            "document": file_name,
+                                            "latency": time.perf_counter() - t_init,
+                                        },
                                     )
 
                                 chunk.embedding = embedder.generate(
@@ -399,34 +384,24 @@ class RagTool(Tool):
         candidates = db.chunk_similarity_search(document_id, query_emb, top_k)
 
         # Retrieve resultant chunks. Page is None for non-paginated files.
-        return json.dumps(
+        return _tool_result(
+            [
+                {
+                    "page": candidate.get("page"),
+                    "index": candidate["index"],
+                    "text": candidate["text"],
+                }
+                for candidate in candidates
+            ],
             {
-                "metadata": {
-                    "document": file_name,
-                    "latency": time.perf_counter() - t_init,
-                    "chunks": len(candidates),
-                },
-                "content": [
-                    {
-                        "page": candidate.get("page"),
-                        "index": candidate["index"],
-                        "text": candidate["text"],
-                    }
-                    for candidate in candidates
-                ],
-            }
+                "document": file_name,
+                "latency": time.perf_counter() - t_init,
+                "chunks": len(candidates),
+            },
         )
 
 
-class SummarizeTool(Tool):
-    _instance = None
-
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-
-        return cls._instance
-
+class SummarizeTool(SingletonTool):
     @property
     def get_name(self) -> str:
         return "summarize"
@@ -460,11 +435,9 @@ class SummarizeTool(Tool):
         file_name = kwargs.get("file_name")
 
         if not isinstance(file_name, str) or not file_name.strip():
-            return json.dumps(
-                {
-                    "metadata": {"file_name": file_name, "latency": time.perf_counter() - t_init},
-                    "content": "Invalid file_name.",
-                }
+            return _tool_result(
+                "Invalid file_name.",
+                {"file_name": file_name, "latency": time.perf_counter() - t_init},
             )
 
         # Verify if file summary was already saved on db.
@@ -472,31 +445,22 @@ class SummarizeTool(Tool):
         doc = db.get_document_by_name(file_name)
 
         if not doc:
-            return json.dumps(
-                {
-                    "metadata": {"file_name": file_name, "latency": time.perf_counter() - t_init},
-                    "content": "File not found.",
-                }
+            return _tool_result(
+                "File not found.", {"file_name": file_name, "latency": time.perf_counter() - t_init}
             )
 
         document_id = doc.id
 
         if document_id is None:
-            return json.dumps(
-                {
-                    "metadata": {"file_name": file_name, "latency": time.perf_counter() - t_init},
-                    "content": "File has no id.",
-                }
+            return _tool_result(
+                "File has no id.", {"file_name": file_name, "latency": time.perf_counter() - t_init}
             )
 
         summary = db.get_summary({"document_id": document_id})
 
         if summary:
-            return json.dumps(
-                {
-                    "metadata": {"file_name": doc.name, "latency": time.perf_counter() - t_init},
-                    "content": summary.text,
-                }
+            return _tool_result(
+                summary.text, {"file_name": doc.name, "latency": time.perf_counter() - t_init}
             )
 
         command = {
@@ -511,11 +475,9 @@ class SummarizeTool(Tool):
         model = AIRegistry().get("llamacpp")
 
         if model is None:
-            return json.dumps(
-                {
-                    "metadata": {"file_name": doc.name, "latency": time.perf_counter() - t_init},
-                    "content": "Text model provider is not registered.",
-                }
+            return _tool_result(
+                "Text model provider is not registered.",
+                {"file_name": doc.name, "latency": time.perf_counter() - t_init},
             )
 
         cfg = check_cfg_file()
@@ -565,14 +527,12 @@ class SummarizeTool(Tool):
 
             for chunk in islice(chunker(section), max_summary_chunks):
                 if cancel_event.is_set():
-                    return json.dumps(
+                    return _tool_result(
+                        "Document summarization canceled.",
                         {
-                            "metadata": {
-                                "file_name": doc.name,
-                                "latency": time.perf_counter() - t_init,
-                            },
-                            "content": "Document summarization canceled.",
-                        }
+                            "file_name": doc.name,
+                            "latency": time.perf_counter() - t_init,
+                        },
                     )
 
                 chunk_summary = _generate_text_with_timeout(
@@ -585,14 +545,12 @@ class SummarizeTool(Tool):
                 )
 
                 if cancel_event.is_set():
-                    return json.dumps(
+                    return _tool_result(
+                        "Document summarization canceled.",
                         {
-                            "metadata": {
-                                "file_name": doc.name,
-                                "latency": time.perf_counter() - t_init,
-                            },
-                            "content": "Document summarization canceled.",
-                        }
+                            "file_name": doc.name,
+                            "latency": time.perf_counter() - t_init,
+                        },
                     )
 
                 candidate = f"{raw_summary}{chunk_summary}\n"
@@ -618,14 +576,12 @@ class SummarizeTool(Tool):
             refined_summary += "\n"
 
             if cancel_event.is_set():
-                return json.dumps(
+                return _tool_result(
+                    "Document summarization canceled.",
                     {
-                        "metadata": {
-                            "file_name": doc.name,
-                            "latency": time.perf_counter() - t_init,
-                        },
-                        "content": "Document summarization canceled.",
-                    }
+                        "file_name": doc.name,
+                        "latency": time.perf_counter() - t_init,
+                    },
                 )
         except TimeoutError as err:
             ErrorHandler().register(
@@ -638,11 +594,9 @@ class SummarizeTool(Tool):
                 traceback=traceback.format_exc(),
             )
 
-            return json.dumps(
-                {
-                    "metadata": {"file_name": doc.name, "latency": time.perf_counter() - t_init},
-                    "content": "Document summarization timed out.",
-                }
+            return _tool_result(
+                "Document summarization timed out.",
+                {"file_name": doc.name, "latency": time.perf_counter() - t_init},
             )
         finally:
             file.close()
@@ -650,23 +604,12 @@ class SummarizeTool(Tool):
         # Save in database and retrieve the result
         db.save_summary(document_id, refined_summary)
 
-        return json.dumps(
-            {
-                "metadata": {"file_name": doc.name, "latency": time.perf_counter() - t_init},
-                "content": refined_summary,
-            }
+        return _tool_result(
+            refined_summary, {"file_name": doc.name, "latency": time.perf_counter() - t_init}
         )
 
 
-class WebSearchTool(Tool):
-    _instance = None
-
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-
-        return cls._instance
-
+class WebSearchTool(SingletonTool):
     @property
     def get_name(self) -> str:
         return "web_search"
@@ -706,12 +649,7 @@ class WebSearchTool(Tool):
         max_results = kwargs.get("max_results", 10)
 
         if not isinstance(query, str) or not query.strip():
-            return json.dumps(
-                {
-                    "metadata": {"latency": time.perf_counter() - t_init},
-                    "content": "No query to search",
-                }
-            )
+            return _tool_result("No query to search", {"latency": time.perf_counter() - t_init})
 
         cancel_event = kwargs.get("cancel_event")
 
@@ -719,11 +657,8 @@ class WebSearchTool(Tool):
             cancel_event = None
 
         if cancel_event is not None and cancel_event.is_set():
-            return json.dumps(
-                {
-                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
-                    "content": "Web search canceled.",
-                }
+            return _tool_result(
+                "Web search canceled.", {"query": query, "latency": time.perf_counter() - t_init}
             )
 
         try:
@@ -735,11 +670,9 @@ class WebSearchTool(Tool):
         web_engine = WebSearchRegistry().get("ddgs")
 
         if not isinstance(web_engine, WebSearchProvider):
-            return json.dumps(
-                {
-                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
-                    "content": "Web search provider is not registered.",
-                }
+            return _tool_result(
+                "Web search provider is not registered.",
+                {"query": query, "latency": time.perf_counter() - t_init},
             )
 
         def run_search():
@@ -769,11 +702,8 @@ class WebSearchTool(Tool):
                 traceback=traceback.format_exc(),
             )
 
-            return json.dumps(
-                {
-                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
-                    "content": "Web search timed out.",
-                }
+            return _tool_result(
+                "Web search timed out.", {"query": query, "latency": time.perf_counter() - t_init}
             )
         except Exception as err:
             ErrorHandler().register(
@@ -786,38 +716,19 @@ class WebSearchTool(Tool):
                 traceback=traceback.format_exc(),
             )
 
-            return json.dumps(
-                {
-                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
-                    "content": "Web search failed.",
-                }
+            return _tool_result(
+                "Web search failed.", {"query": query, "latency": time.perf_counter() - t_init}
             )
 
         if cancel_event is not None and cancel_event.is_set():
-            return json.dumps(
-                {
-                    "metadata": {"query": query, "latency": time.perf_counter() - t_init},
-                    "content": "Web search canceled.",
-                }
+            return _tool_result(
+                "Web search canceled.", {"query": query, "latency": time.perf_counter() - t_init}
             )
 
-        return json.dumps(
-            {
-                "metadata": {"query": query, "latency": time.perf_counter() - t_init},
-                "content": result,
-            }
-        )
+        return _tool_result(result, {"query": query, "latency": time.perf_counter() - t_init})
 
 
-class WebFetchTool(Tool):
-    _instance = None
-
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-
-        return cls._instance
-
+class WebFetchTool(SingletonTool):
     @property
     def get_name(self) -> str:
         return "web_fetch"
@@ -852,12 +763,7 @@ class WebFetchTool(Tool):
         engine = WebFetchRegistry().get("trafilatura")
 
         if not isinstance(url, str) or not url.strip():
-            return json.dumps(
-                {
-                    "metadata": {"latency": time.perf_counter() - t_init},
-                    "content": "No URL to search",
-                }
-            )
+            return _tool_result("No URL to search", {"latency": time.perf_counter() - t_init})
 
         cancel_event = kwargs.get("cancel_event")
 
@@ -865,19 +771,14 @@ class WebFetchTool(Tool):
             cancel_event = None
 
         if cancel_event is not None and cancel_event.is_set():
-            return json.dumps(
-                {
-                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
-                    "content": "Web fetch canceled.",
-                }
+            return _tool_result(
+                "Web fetch canceled.", {"url": url, "latency": time.perf_counter() - t_init}
             )
 
         if not isinstance(engine, WebFetchProvider):
-            return json.dumps(
-                {
-                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
-                    "content": "Web fetch provider is not registered.",
-                }
+            return _tool_result(
+                "Web fetch provider is not registered.",
+                {"url": url, "latency": time.perf_counter() - t_init},
             )
 
         def run_fetch():
@@ -893,11 +794,8 @@ class WebFetchTool(Tool):
                 cancel_event=cancel_event,
             )
         except FetchCanceledError:
-            return json.dumps(
-                {
-                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
-                    "content": "Web fetch canceled.",
-                }
+            return _tool_result(
+                "Web fetch canceled.", {"url": url, "latency": time.perf_counter() - t_init}
             )
         except TimeoutError as err:
             ErrorHandler().register(
@@ -910,11 +808,8 @@ class WebFetchTool(Tool):
                 traceback=traceback.format_exc(),
             )
 
-            return json.dumps(
-                {
-                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
-                    "content": "Web fetch timed out.",
-                }
+            return _tool_result(
+                "Web fetch timed out.", {"url": url, "latency": time.perf_counter() - t_init}
             )
         except Exception as err:
             ErrorHandler().register(
@@ -927,53 +822,32 @@ class WebFetchTool(Tool):
                 traceback=traceback.format_exc(),
             )
 
-            return json.dumps(
-                {
-                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
-                    "content": "Failed to fetch URL.",
-                }
+            return _tool_result(
+                "Failed to fetch URL.", {"url": url, "latency": time.perf_counter() - t_init}
             )
 
         if cancel_event is not None and cancel_event.is_set():
-            return json.dumps(
-                {
-                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
-                    "content": "Web fetch canceled.",
-                }
+            return _tool_result(
+                "Web fetch canceled.", {"url": url, "latency": time.perf_counter() - t_init}
             )
 
         if isinstance(content, str):
-            return json.dumps(
-                {
-                    "metadata": {"url": url, "latency": time.perf_counter() - t_init},
-                    "content": content,
-                }
-            )
+            return _tool_result(content, {"url": url, "latency": time.perf_counter() - t_init})
 
-        return json.dumps(
+        return _tool_result(
             {
-                "metadata": {"url": url, "latency": time.perf_counter() - t_init},
-                "content": {
-                    "url": content.url,
-                    "title": content.title,
-                    "author": content.author,
-                    "date": content.date,
-                    "page_text": content.content,
-                },
-            }
+                "url": content.url,
+                "title": content.title,
+                "author": content.author,
+                "date": content.date,
+                "page_text": content.content,
+            },
+            {"url": url, "latency": time.perf_counter() - t_init},
         )
 
 
 # Image generation tool
-class ImageGenTool(Tool):
-    _instance = None
-
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-
-        return cls._instance
-
+class ImageGenTool(SingletonTool):
     @property
     def get_name(self) -> str:
         return "generate_image"
@@ -1027,41 +901,33 @@ class ImageGenTool(Tool):
         height = kwargs.get("height", 512)
 
         if not isinstance(prompt, str) or not prompt.strip():
-            return json.dumps(
+            return _tool_result(
+                "Invalid image prompt.",
                 {
-                    "metadata": {
-                        "prompt": prompt if isinstance(prompt, str) else "",
-                        "latency": time.perf_counter() - t_init,
-                    },
-                    "content": "Invalid image prompt.",
-                }
+                    "prompt": prompt if isinstance(prompt, str) else "",
+                    "latency": time.perf_counter() - t_init,
+                },
             )
 
         if not isinstance(negative_prompt, str):
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
-                    "content": "Invalid negative prompt.",
-                }
+            return _tool_result(
+                "Invalid negative prompt.",
+                {"prompt": prompt, "latency": time.perf_counter() - t_init},
             )
 
         try:
             width = int(width)
             height = int(height)
         except (TypeError, ValueError):
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
-                    "content": "Invalid image dimensions.",
-                }
+            return _tool_result(
+                "Invalid image dimensions.",
+                {"prompt": prompt, "latency": time.perf_counter() - t_init},
             )
 
         if not (64 <= width <= 2048 and 64 <= height <= 2048):
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
-                    "content": ("Image dimensions must be between 64 and 2048 pixels."),
-                }
+            return _tool_result(
+                "Image dimensions must be between 64 and 2048 pixels.",
+                {"prompt": prompt, "latency": time.perf_counter() - t_init},
             )
 
         cancel_event = kwargs.get("cancel_event")
@@ -1078,29 +944,23 @@ class ImageGenTool(Tool):
         }
 
         if model is None:
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
-                    "content": "Image generation provider is not registered.",
-                }
+            return _tool_result(
+                "Image generation provider is not registered.",
+                {"prompt": prompt, "latency": time.perf_counter() - t_init},
             )
 
         diffusion_model = cfg.get("diffusion_model")
 
         if not diffusion_model:
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
-                    "content": "diffusion_model is not configured.",
-                }
+            return _tool_result(
+                "diffusion_model is not configured.",
+                {"prompt": prompt, "latency": time.perf_counter() - t_init},
             )
 
         if cancel_event.is_set():
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
-                    "content": "Image generation canceled.",
-                }
+            return _tool_result(
+                "Image generation canceled.",
+                {"prompt": prompt, "latency": time.perf_counter() - t_init},
             )
 
         def generate_image():
@@ -1125,11 +985,8 @@ class ImageGenTool(Tool):
                 traceback=traceback.format_exc(),
             )
 
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": latency},
-                    "content": "Image generation timed out.",
-                }
+            return _tool_result(
+                "Image generation timed out.", {"prompt": prompt, "latency": latency}
             )
         except Exception as err:
             latency = time.perf_counter() - t_init
@@ -1144,11 +1001,8 @@ class ImageGenTool(Tool):
                 traceback=traceback.format_exception(err),
             )
 
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": latency},
-                    "content": "Error: while generating image.",
-                }
+            return _tool_result(
+                "Error: while generating image.", {"prompt": prompt, "latency": latency}
             )
 
         if PATH[0]:
@@ -1162,11 +1016,9 @@ class ImageGenTool(Tool):
         image_path = os.path.join(generation_path, image_name)
 
         if not isinstance(image, (list, tuple)) or not image:
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": time.perf_counter() - t_init},
-                    "content": "Image generation returned no image.",
-                }
+            return _tool_result(
+                "Image generation returned no image.",
+                {"prompt": prompt, "latency": time.perf_counter() - t_init},
             )
 
         try:
@@ -1187,12 +1039,7 @@ class ImageGenTool(Tool):
                 traceback=traceback.format_exception(err),
             )
 
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": latency},
-                    "content": "Failed to save image",
-                }
-            )
+            return _tool_result("Failed to save image", {"prompt": prompt, "latency": latency})
 
         try:
             db.create_document(name=image_name, size=os.path.getsize(image_path), uri=image_path)
@@ -1212,20 +1059,15 @@ class ImageGenTool(Tool):
                 traceback=traceback.format_exc(),
             )
 
-            return json.dumps(
-                {
-                    "metadata": {"prompt": prompt, "latency": latency},
-                    "content": "Failed to register generated image.",
-                }
+            return _tool_result(
+                "Failed to register generated image.", {"prompt": prompt, "latency": latency}
             )
 
-        return json.dumps(
+        return _tool_result(
+            {"image_name": image_name},
             {
-                "metadata": {
-                    "prompt": prompt,
-                    "latency": time.perf_counter() - t_init,
-                    "attachments": [{"name": image_name}],
-                },
-                "content": {"image_name": image_name},
-            }
+                "prompt": prompt,
+                "latency": time.perf_counter() - t_init,
+                "attachments": [{"name": image_name}],
+            },
         )

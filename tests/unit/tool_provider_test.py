@@ -80,6 +80,13 @@ class TestToolRegistry:
 
 
 class TestRagTool:
+    def test_tools_are_singletons(self):
+        assert tool_provider.RagTool() is tool_provider.RagTool()
+        assert tool_provider.SummarizeTool() is tool_provider.SummarizeTool()
+        assert tool_provider.WebSearchTool() is tool_provider.WebSearchTool()
+        assert tool_provider.WebFetchTool() is tool_provider.WebFetchTool()
+        assert tool_provider.ImageGenTool() is tool_provider.ImageGenTool()
+
     def test_exposes_function_schema(self):
         schema = tool_provider.RagTool().get_use_schema
 

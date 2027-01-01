@@ -6,7 +6,7 @@ fastapi[standard]==0.135.1
 
 numpy>=2.0,<3
 soundfile>=0.12,<1
-pillow>=10,<=13
+pillow>=13,<14
 
 # Change inference accelerator
 # exporting compilation config before running installation script

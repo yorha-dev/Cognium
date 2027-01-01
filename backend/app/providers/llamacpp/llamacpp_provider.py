@@ -164,9 +164,14 @@ class LlamacppProvider(AIProvider):
             att_names = [name for name in att_names if name]
             content = str(msg.get("content") or "")
             att_str = ""
+            extra_fields = {}
+
+            for field_name in ("tool_calls", "tool_call_id", "name"):
+                if msg.get(field_name):
+                    extra_fields[field_name] = msg[field_name]
 
             if vision:
-                message = {"role": msg.get("role", "user"), "content": []}
+                message = {"role": msg.get("role", "user"), "content": [], **extra_fields}
                 include_images = history_images or index == last_user_index
 
                 for att_name in att_names:
@@ -196,7 +201,13 @@ class LlamacppProvider(AIProvider):
                     att_str += "\n".join(att_names)
                     att_str += "</attachment>\n"
 
-                messages.append({"role": msg.get("role", "user"), "content": att_str + content})
+                messages.append(
+                    {
+                        "role": msg.get("role", "user"),
+                        "content": att_str + content,
+                        **extra_fields,
+                    }
+                )
 
         return messages
 

@@ -5,6 +5,7 @@ import traceback
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
+from uuid import uuid4
 
 from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from providers import AIProvider, AIRegistry, MCPClientRegistry, ToolRegistry
@@ -314,8 +315,21 @@ class AgentExcutor:
                 elif py_obj.tool_name:
                     tool_name = py_obj.tool_name
                     tool_args = py_obj.parameters
+                    call_id = f"call_{uuid4().hex}"
 
-                    self.state.messages.append(decision_content)
+                    assistant_message = dict(decision_content)
+                    assistant_message["role"] = "assistant"
+                    assistant_message["tool_calls"] = [
+                        {
+                            "id": call_id,
+                            "type": "function",
+                            "function": {
+                                "name": tool_name,
+                                "arguments": json.dumps(tool_args, ensure_ascii=False),
+                            },
+                        }
+                    ]
+                    self.state.messages.append(assistant_message)
 
                     if cancel_event is not None and cancel_event.is_set():
                         self.state.status = AgentStatus.CANCELED
@@ -388,8 +402,10 @@ class AgentExcutor:
                     # so it does not repeat the same call indefinitely.
                     self.state.messages.append(
                         {
-                            "role": "assistant",
-                            "content": f"Tool response: {tool_response_text}",
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "name": tool_name,
+                            "content": tool_response_text,
                         }
                     )
 

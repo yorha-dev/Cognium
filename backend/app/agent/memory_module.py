@@ -1,12 +1,12 @@
 import json
+import logging
 from os import path
 
 import database as db
 from config import PLATFORM_SLASH, check_cfg_file
 from providers import AIProvider, AIRegistry
 
-GREEN = "\033[92m"
-DEFAULT = "\033[0m"
+logger = logging.getLogger(__name__)
 
 
 class AgentMemory:
@@ -176,7 +176,7 @@ class AgentMemory:
                         if modded is None:
                             raise ValueError(f"Memory {mem_id} not found")
 
-                        print(f"\n{GREEN}[MEMORY]{DEFAULT} MODIFIED: {modded}\n")
+                        logger.info("memory updated id=%s", modded.id)
 
                 # Create a new batch of memories
                 elif action == "create":
@@ -193,7 +193,7 @@ class AgentMemory:
                         if saved is None:
                             raise ValueError("Failed to save memory")
 
-                        print(f"\n{GREEN}[MEMORY]{DEFAULT} CREATED: {saved}\n")
+                        logger.info("memory created id=%s", saved.id)
 
                 else:
                     raise ValueError(f"Unsupported memory action: {action}")
@@ -204,7 +204,7 @@ class AgentMemory:
                 if saved is None:
                     raise ValueError("Failed to save memory")
 
-                print(f"\n{GREEN}[MEMORY]{DEFAULT} CREATED: {saved}\n")
+                logger.info("memory created id=%s", saved.id)
 
     def compare_memories(self, new_mem: str, memories: list, model_name: str, **cfg):
         mem_content = [{"memo_id": mem.id, "content": mem.content} for mem in memories]

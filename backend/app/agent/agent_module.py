@@ -1,6 +1,8 @@
 import asyncio
 import json
+import logging
 import threading
+import time
 import traceback
 from dataclasses import dataclass, field
 from enum import Enum
@@ -11,6 +13,8 @@ from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from providers import AIProvider, AIRegistry, MCPClientRegistry, ToolRegistry
 
 from .memory_module import AgentMemory
+
+logger = logging.getLogger(__name__)
 
 MAX_REPETITIONS = 8
 
@@ -304,7 +308,11 @@ class AgentExcutor:
                 if not isinstance(decision_content, dict):
                     raise ValueError("Agent decision content must be an object")
 
-                print(f"\033[92m[AGENT]\033[0m {decision_content.get('content')}")
+                logger.debug(
+                    "agent decision iteration=%s content=%s",
+                    self.state.iteration,
+                    decision_content.get("content"),
+                )
 
                 py_obj = DecissorResponse(decision_content["content"])
 
@@ -336,6 +344,8 @@ class AgentExcutor:
                         break
 
                     # Execute pseudo-tools here
+                    tool_started = time.perf_counter()
+
                     try:
                         if tool_name == "memory_retrieval":
                             if memory_enabled:
@@ -372,6 +382,13 @@ class AgentExcutor:
                                 "content": f"Tool '{tool_name}' failed: {err}",
                             }
                         )
+
+                    logger.info(
+                        "agent tool=%s iteration=%s duration_ms=%.1f",
+                        tool_name,
+                        self.state.iteration,
+                        (time.perf_counter() - tool_started) * 1000,
+                    )
 
                     tool_content, tool_metadata = self._parse_tool_response(tool_response)
                     attachments = tool_metadata.get("attachments")
@@ -420,7 +437,7 @@ class AgentExcutor:
                     traceback=traceback.format_exception(err),
                 )
 
-                print(f"\n\033[91m[AGENT]\033[0m Error: {err}\n")
+                logger.error("agent iteration failed: %s", err)
 
                 self.state.status = AgentStatus.FAILED
                 self.state.messages.append({"role": "assistant", "content": f"error:\n{err}"})
@@ -487,4 +504,4 @@ class AgentExcutor:
                 traceback=traceback.format_exception(err),
             )
 
-            print(f"\n\033[91m[MEMORY MODULE]\033[0m Error: {err}\n")
+            logger.error("memory module failed: %s", err)

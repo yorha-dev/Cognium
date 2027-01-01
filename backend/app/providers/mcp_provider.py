@@ -71,8 +71,11 @@ class MCPClientProvider:
         self,
         name: str,
         command: str,
-        server_script: str,
+        server_script: str = "",
         timeout: float | None = None,
+        args: list[str] | None = None,
+        env: dict[str, str] | None = None,
+        cwd: str | None = None,
     ):
         if not isinstance(name, str) or not name.strip():
             raise ValueError("MCP server name is required")
@@ -80,14 +83,42 @@ class MCPClientProvider:
         if not isinstance(command, str) or not command.strip():
             raise ValueError("MCP server command is required")
 
-        if not isinstance(server_script, str) or not server_script.strip():
-            raise ValueError("MCP server script is required")
+        if server_script is None:
+            server_script = ""
+
+        if not isinstance(server_script, str):
+            raise ValueError("MCP server script must be a string")
+
+        script_args = [server_script] if server_script.strip() else []
+
+        extra_args = args or []
+
+        if not isinstance(extra_args, list) or not all(
+            isinstance(arg, str) and arg for arg in extra_args
+        ):
+            raise ValueError("MCP server args must be a list of strings")
+
+        if not script_args and not extra_args:
+            raise ValueError("MCP server script or args is required")
+
+        if env is not None and (
+            not isinstance(env, dict)
+            or not all(
+                isinstance(key, str) and isinstance(value, str) for key, value in env.items()
+            )
+        ):
+            raise ValueError("MCP server env must map strings to strings")
+
+        if cwd is not None and (not isinstance(cwd, str) or not cwd.strip()):
+            raise ValueError("MCP server cwd must be a non-empty string")
 
         self._tools: Any = None
         self._timeout = _mcp_timeout() if timeout is None else timeout
         self._server_params = StdioServerParameters(
             command=command,
-            args=[server_script],
+            args=script_args + extra_args,
+            env=env,
+            cwd=cwd,
         )
         self._server_name = name
         self._client: Any = None
@@ -320,30 +351,81 @@ class MCPClientRegistry:
         new_providers = []
 
         for server in servers:
+            invalid_reason = None
+            server_name = ""
+
             if not isinstance(server, dict) or len(server) != 1:
+                invalid_reason = "server entry must be an object with a single server name"
+            else:
+                server_name, settings = next(iter(server.items()))
+
+                if not isinstance(server_name, str) or not server_name.strip():
+                    invalid_reason = "server name must be a non-empty string"
+                elif not isinstance(settings, dict):
+                    invalid_reason = "server settings must be an object"
+                else:
+                    command = settings.get("command")
+                    script = settings.get("script")
+                    args = settings.get("args")
+                    env = settings.get("env")
+                    cwd = settings.get("cwd")
+
+                    has_script = isinstance(script, str) and bool(script.strip())
+
+                    if set(settings) - {"command", "script", "args", "env", "cwd"}:
+                        invalid_reason = "unsupported server settings"
+
+                    elif not isinstance(command, str) or not command.strip():
+                        invalid_reason = "server command is required"
+
+                    elif script is not None and not isinstance(script, str):
+                        invalid_reason = "server script must be a string"
+
+                    elif args is not None and (
+                        not isinstance(args, list)
+                        or not all(isinstance(arg, str) and arg for arg in args)
+                    ):
+                        invalid_reason = "server args must be a list of strings"
+
+                    elif not has_script and not (isinstance(args, list) and args):
+                        invalid_reason = "server script or args is required"
+
+                    elif env is not None and (
+                        not isinstance(env, dict)
+                        or not all(
+                            isinstance(key, str) and isinstance(value, str)
+                            for key, value in env.items()
+                        )
+                    ):
+                        invalid_reason = "server env must map strings to strings"
+
+                    elif cwd is not None and (not isinstance(cwd, str) or not cwd.strip()):
+                        invalid_reason = "server cwd must be a non-empty string"
+
+            if invalid_reason is not None:
+                ErrorHandler().register(
+                    category=ErrorCategory.INTERNAL,
+                    severity=ErrorSeverity.WARNING,
+                    code="MCP_SERVER_CONFIG_ERROR",
+                    detail=f"Skipped MCP server '{server_name}': {invalid_reason}",
+                    description="Skipped invalid MCP server definition.",
+                    source="mcp_client",
+                    traceback=traceback.format_exc(),
+                )
+
                 continue
 
-            server_name, settings = next(iter(server.items()))
-
-            if not isinstance(settings, dict):
-                continue
-
-            command = settings.get("command")
-            script = settings.get("script")
-
-            if (
-                not isinstance(command, str)
-                or not isinstance(script, str)
-                or not command.strip()
-                or not script.strip()
-            ):
+            if not isinstance(command, str):
                 continue
 
             provider = MCPClientProvider(
                 name=server_name,
                 command=command,
-                server_script=script,
+                server_script=script or "",
                 timeout=_mcp_timeout(),
+                args=list(args) if isinstance(args, list) else [],
+                env=dict(env) if isinstance(env, dict) else None,
+                cwd=cwd if isinstance(cwd, str) else None,
             )
 
             try:

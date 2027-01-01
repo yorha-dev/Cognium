@@ -41,6 +41,23 @@ class TestMCPClientProvider:
         assert provider._server_params.command == "python"
         assert provider._server_params.args == ["server.py"]
 
+    def test_supports_args_only_without_script(self):
+        provider = MCPClientProvider(
+            name="filesystem",
+            command="node",
+            args=["server.js"],
+            env={"KEY": "value"},
+            cwd="/srv/mcp",
+        )
+
+        assert provider._server_params.args == ["server.js"]
+        assert provider._server_params.env == {"KEY": "value"}
+        assert provider._server_params.cwd == "/srv/mcp"
+
+    def test_rejects_script_and_invalid_args_combination(self):
+        with pytest.raises(ValueError):
+            MCPClientProvider(name="filesystem", command="python")
+
     def test_tools_are_none_before_initialization(self, provider):
         assert provider.tools is None
 
@@ -267,9 +284,75 @@ class TestMCPClientRegistry:
             command="python",
             server_script="server.py",
             timeout=module._mcp_timeout(),
+            args=[],
+            env=None,
+            cwd=None,
         )
         provider.initialize.assert_awaited_once()
         assert registry.providers == [provider]
+
+    @pytest.mark.asyncio
+    async def test_loads_server_args_env_and_cwd(self, tmp_path):
+        registry = MCPClientRegistry()
+        config_dir = tmp_path / "Config"
+        config_dir.mkdir()
+        (config_dir / "mcp_config.json").write_text(
+            json.dumps(
+                {
+                    "mcpServers": [
+                        {
+                            "filesystem": {
+                                "command": "node",
+                                "script": "server.js",
+                                "args": ["--readonly"],
+                                "env": {"NODE_ENV": "production"},
+                                "cwd": "/srv/mcp",
+                            }
+                        }
+                    ]
+                }
+            )
+        )
+
+        provider = MagicMock()
+        provider.initialize = AsyncMock()
+
+        with (
+            patch.object(module, "PATH", (str(tmp_path), None)),
+            patch.object(module, "MCPClientProvider", return_value=provider) as provider_cls,
+        ):
+            await registry.warmup()
+
+        provider_cls.assert_called_once_with(
+            name="filesystem",
+            command="node",
+            server_script="server.js",
+            timeout=module._mcp_timeout(),
+            args=["--readonly"],
+            env={"NODE_ENV": "production"},
+            cwd="/srv/mcp",
+        )
+
+    @pytest.mark.asyncio
+    async def test_skipped_invalid_server_is_reported(self, tmp_path):
+        registry = MCPClientRegistry()
+        config_dir = tmp_path / "Config"
+        config_dir.mkdir()
+        (config_dir / "mcp_config.json").write_text(
+            json.dumps({"mcpServers": [{"broken": {"command": "python"}}]})
+        )
+
+        with (
+            patch.object(module, "PATH", (str(tmp_path), None)),
+            patch.object(module, "ErrorHandler") as handler,
+        ):
+            await registry.warmup()
+
+        handler.return_value.register.assert_called_once()
+        kwargs = handler.return_value.register.call_args.kwargs
+        assert kwargs["code"] == "MCP_SERVER_CONFIG_ERROR"
+        assert "broken" in kwargs["detail"]
+        assert not registry.providers
 
     @pytest.mark.asyncio
     async def test_ignores_invalid_server_definitions(self, tmp_path):

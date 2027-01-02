@@ -87,3 +87,56 @@ def test_update_cfg_merges_provider_profiles():
     assert written["llm_model"] == "old-model"
     assert set(written["llm_providers"]) == {"openai", "lmstudio"}
     register.assert_called_once_with(registry.return_value)
+
+
+def test_update_cfg_deep_merges_provider_profile_and_skips_unchanged_registration():
+    current_cfg = {
+        "llm_providers": {
+            "openai": {
+                "base_url": "https://openai.test/v1",
+                "timeout": 300.0,
+                "capabilities": {"streaming": True, "tools": True},
+            },
+        },
+    }
+    updated_provider_cfg = SimpleNamespace(
+        model_dump=lambda exclude_unset: {
+            "llm_providers": {
+                "openai": {
+                    "timeout": 30,
+                    "capabilities": {"vision": True},
+                }
+            }
+        }
+    )
+
+    with (
+        patch.object(routes, "check_cfg_file", return_value=current_cfg),
+        patch.object(routes, "write_cfg_file") as write_cfg,
+        patch.object(routes, "register_openai_compatible_providers") as register,
+        patch.object(routes, "AIRegistry"),
+    ):
+        asyncio.run(routes.update_cfg(updated_provider_cfg))
+
+    written = write_cfg.call_args.args[0]
+    profile = written["llm_providers"]["openai"]
+
+    assert profile["base_url"] == "https://openai.test/v1"
+    assert profile["timeout"] == 30
+    assert profile["capabilities"] == {
+        "streaming": True,
+        "tools": True,
+        "vision": True,
+    }
+    register.assert_called_once()
+
+    unrelated_cfg = SimpleNamespace(model_dump=lambda exclude_unset: {"sys_prt": "new prompt"})
+
+    with (
+        patch.object(routes, "check_cfg_file", return_value=current_cfg),
+        patch.object(routes, "write_cfg_file"),
+        patch.object(routes, "register_openai_compatible_providers") as register,
+    ):
+        asyncio.run(routes.update_cfg(unrelated_cfg))
+
+    register.assert_not_called()

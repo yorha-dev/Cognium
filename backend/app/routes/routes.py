@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import traceback
+from typing import Any
 
 import database as db
 from agent import AgentExcutor
@@ -1123,6 +1124,21 @@ async def get_cfg():
     return check_cfg_file()
 
 
+def _merge_provider_profile(current: Any, update: Any, depth: int = 0) -> Any:
+    if depth >= 5 or not isinstance(current, dict) or not isinstance(update, dict):
+        return update
+
+    merged = dict(current)
+
+    for key, value in update.items():
+        if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+            merged[key] = _merge_provider_profile(merged[key], value, depth + 1)
+        else:
+            merged[key] = value
+
+    return merged
+
+
 @router.post("/config")
 async def update_cfg(new_cfg: ConfigRequest):
     current_cfg = check_cfg_file()
@@ -1140,13 +1156,23 @@ async def update_cfg(new_cfg: ConfigRequest):
         if not isinstance(current_providers, dict):
             current_providers = {}
 
-        updated_cfg["llm_providers"] = {
-            **current_providers,
-            **new_providers,
-        }
+        merged_providers = dict(current_providers)
+
+        for name, profile in new_providers.items():
+            if isinstance(profile, dict) and isinstance(merged_providers.get(name), dict):
+                merged_providers[name] = _merge_provider_profile(
+                    merged_providers[name],
+                    profile,
+                )
+            else:
+                merged_providers[name] = profile
+
+        updated_cfg["llm_providers"] = merged_providers
 
     write_cfg_file(updated_cfg)
-    register_openai_compatible_providers(AIRegistry())
+
+    if updated_cfg.get("llm_providers") != current_cfg.get("llm_providers"):
+        register_openai_compatible_providers(AIRegistry())
 
     return {"detail": "Config updated"}
 

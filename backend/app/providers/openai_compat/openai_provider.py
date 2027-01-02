@@ -519,7 +519,11 @@ class OpenAICompatibleProvider(AIProvider):
                     if not isinstance(choice, dict):
                         continue
 
-                    delta = choice.get("delta") or {}
+                    delta = choice.get("delta")
+
+                    if not isinstance(delta, dict):
+                        delta = {}
+
                     metadata: dict[str, Any] = {"finish_reason": choice.get("finish_reason")}
 
                     if delta.get("tool_calls") is not None:

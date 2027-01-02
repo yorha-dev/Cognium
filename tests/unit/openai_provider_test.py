@@ -200,6 +200,48 @@ def test_generate_normalizes_native_tool_call(provider, monkeypatch):
     assert decision == {"tool_name": "rag", "parameters": {"query": "x"}}
 
 
+def test_generate_normalizes_native_tool_call_with_empty_content(provider, monkeypatch):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "rag",
+                                        "arguments": '{"query": "x"}',
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            },
+        )
+
+    install_client(monkeypatch, handler)
+
+    with patch.object(openai_module, "get_documents_by_names", return_value=[]):
+        result = provider.generate(
+            "gpt-4o",
+            messages=[{"role": "user", "content": "Search"}],
+            stream=False,
+            tools=[{"type": "function", "function": {"name": "rag"}}],
+        )
+
+    decision = json.loads(result.content["content"])
+
+    assert decision == {"tool_name": "rag", "parameters": {"query": "x"}}
+
+
 def test_generate_stream_parses_sse(provider, monkeypatch):
     body = "\n".join(
         [
@@ -222,6 +264,31 @@ def test_generate_stream_parses_sse(provider, monkeypatch):
         chunks = list(stream)
 
     assert [chunk.content for chunk in chunks] == ["Hel", "lo", None]
+    assert chunks[-1].metadata["finish_reason"] == "stop"
+
+
+def test_generate_stream_ignores_invalid_delta_shape(provider, monkeypatch):
+    body = "\n".join(
+        [
+            'data: {"choices":[{"delta":"bad","finish_reason":null}]}',
+            'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}',
+            "data: [DONE]",
+            "",
+        ]
+    )
+
+    install_client(monkeypatch, lambda request: httpx.Response(200, text=body))
+
+    with patch.object(openai_module, "get_documents_by_names", return_value=[]):
+        chunks = list(
+            provider.generate(
+                "gpt-4o",
+                messages=[{"role": "user", "content": "Hi"}],
+                stream=True,
+            )
+        )
+
+    assert [chunk.content for chunk in chunks] == [None, "ok"]
     assert chunks[-1].metadata["finish_reason"] == "stop"
 
 

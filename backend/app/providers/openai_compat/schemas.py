@@ -207,7 +207,7 @@ def normalize_tool_call_message(message: dict[str, Any]) -> dict[str, Any]:
     """Adapt native OpenAI tool calls to Cognium's JSON decision protocol."""
     content = message.get("content")
 
-    if content is not None:
+    if content is not None and not (isinstance(content, str) and not content.strip()):
         return message
 
     tool_calls = message.get("tool_calls")

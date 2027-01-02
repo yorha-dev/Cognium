@@ -1,4 +1,5 @@
 import base64
+import concurrent.futures
 import io
 import json
 import logging
@@ -117,7 +118,17 @@ class OpenAICompatibleProvider(AIProvider):
     def _run_async(self, coro):
         future = _loop_runner.submit(coro)
 
-        return future.result(timeout=self._profile.timeout + 5)
+        try:
+            return future.result(timeout=self._profile.timeout + 5)
+        except concurrent.futures.TimeoutError as err:
+            future.cancel()
+            error = ProviderError(
+                "OPENAI_COMPAT_TIMEOUT",
+                "Request timed out",
+                retryable=True,
+            )
+            self._register_error(error, str(err) or "Request timed out")
+            raise error from err
 
     @override
     def _load(self, **config) -> None:
@@ -668,6 +679,8 @@ class OpenAICompatibleProvider(AIProvider):
         try:
             return cast(list[str], self._run_async(self._list_models_remote()))
         except ProviderError:
+            return []
+        except concurrent.futures.TimeoutError:
             return []
 
 

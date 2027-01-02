@@ -1,4 +1,5 @@
 import asyncio
+import concurrent.futures
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -330,6 +331,32 @@ def test_generate_timeout_is_normalized(provider, monkeypatch):
 
     assert kwargs["code"] == "OPENAI_COMPAT_TIMEOUT"
     assert kwargs["source"] == "openai_compat:test-provider"
+
+
+def test_run_async_timeout_is_normalized_and_cancels_future(provider):
+    future = MagicMock()
+    future.result.side_effect = concurrent.futures.TimeoutError
+    submitted = []
+
+    async def noop():
+        return None
+
+    def fake_submit(coro):
+        submitted.append(coro)
+        coro.close()
+        return future
+
+    with (
+        patch.object(openai_module._loop_runner, "submit", side_effect=fake_submit),
+        patch.object(openai_module, "ErrorHandler") as error_handler,
+        pytest.raises(RuntimeError, match="Request timed out") as exc,
+    ):
+        provider._run_async(noop())
+
+    future.cancel.assert_called_once()
+    assert submitted
+    assert exc.value.code == "OPENAI_COMPAT_TIMEOUT"
+    assert error_handler.return_value.register.call_args.kwargs["code"] == "OPENAI_COMPAT_TIMEOUT"
 
 
 def test_generate_registers_http_error_without_leaking_key(monkeypatch):

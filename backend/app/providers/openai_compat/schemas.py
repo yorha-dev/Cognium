@@ -5,6 +5,24 @@ from typing import Any
 from urllib.parse import urlparse
 
 PROVIDER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+API_KEY_ENV_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,254}$")
+_SENSITIVE_ENV_MARKERS = (
+    "PASSWORD",
+    "PASSWD",
+    "SECRET",
+    "TOKEN",
+    "PRIVATE",
+    "CREDENTIAL",
+    "DATABASE",
+    "POSTGRES",
+    "AWS_",
+    "GITHUB_",
+    "SSH_",
+    "DB_",
+    "MASTER",
+    "SIGNING",
+    "ENCRYPTION",
+)
 PROTECTED_PAYLOAD_KEYS = frozenset(
     {
         "model",
@@ -19,6 +37,48 @@ PROTECTED_PAYLOAD_KEYS = frozenset(
         "response_format",
     }
 )
+
+
+def is_valid_api_key_env(value: str) -> bool:
+    if not API_KEY_ENV_PATTERN.fullmatch(value):
+        return False
+
+    upper = value.upper()
+
+    if not (upper.endswith("_API_KEY") or upper.endswith("_KEY")):
+        return False
+
+    return not any(marker in upper for marker in _SENSITIVE_ENV_MARKERS)
+
+
+def sanitize_extra_headers(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+
+    headers: dict[str, str] = {}
+
+    for key, item in value.items():
+        if not isinstance(key, str) or not isinstance(item, str):
+            continue
+
+        key = key.strip()
+
+        if (
+            not key
+            or len(key) > 128
+            or len(item) > 4096
+            or key in headers
+            or any(ord(char) < 32 or ord(char) == 127 for char in key)
+            or any(ord(char) < 32 or ord(char) == 127 for char in item)
+        ):
+            continue
+
+        headers[key] = item
+
+        if len(headers) >= 50:
+            break
+
+    return headers
 
 
 @dataclass
@@ -106,30 +166,29 @@ class ProviderConfig:
             timeout = 300.0
 
         api_key_env = value.get("api_key_env", "")
+        api_key_env = api_key_env.strip() if isinstance(api_key_env, str) else ""
+
+        if api_key_env and not is_valid_api_key_env(api_key_env):
+            raise ValueError("Invalid api_key_env")
+
         model = value.get("model", "")
         models = value.get("models", [])
-        extra_headers = value.get("extra_headers", {})
         extra_body = value.get("extra_body", {})
+        verify_ssl = value.get("verify_ssl", True)
 
         return cls(
             name=name,
             base_url=base_url,
-            api_key_env=api_key_env if isinstance(api_key_env, str) else "",
+            api_key_env=api_key_env,
             timeout=max(1.0, min(timeout, 3600.0)),
             model=model.strip() if isinstance(model, str) else "",
             models=tuple(item.strip() for item in models if isinstance(item, str) and item.strip())
             if isinstance(models, list)
             else (),
             capabilities=ProviderCapabilities.from_dict(value.get("capabilities")),
-            extra_headers={
-                str(key): str(item)
-                for key, item in extra_headers.items()
-                if isinstance(key, str) and isinstance(item, str)
-            }
-            if isinstance(extra_headers, dict)
-            else {},
+            extra_headers=sanitize_extra_headers(value.get("extra_headers", {})),
             extra_body=extra_body if isinstance(extra_body, dict) else {},
-            verify_ssl=bool(value.get("verify_ssl", True)),
+            verify_ssl=verify_ssl if isinstance(verify_ssl, bool) else True,
         )
 
     @property

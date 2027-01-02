@@ -136,6 +136,24 @@ _CONFIG_FLOAT_RANGES = {
 
 
 _PROVIDER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+_API_KEY_ENV_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,254}$")
+_SENSITIVE_ENV_MARKERS = (
+    "PASSWORD",
+    "PASSWD",
+    "SECRET",
+    "TOKEN",
+    "PRIVATE",
+    "CREDENTIAL",
+    "DATABASE",
+    "POSTGRES",
+    "AWS_",
+    "GITHUB_",
+    "SSH_",
+    "DB_",
+    "MASTER",
+    "SIGNING",
+    "ENCRYPTION",
+)
 _DEFAULT_PROVIDER_CAPABILITIES = {
     "streaming": True,
     "tools": True,
@@ -155,6 +173,48 @@ _PROVIDER_CAPABILITY_BOOLS = (
     "max_completion_tokens",
     "list_models",
 )
+
+
+def _valid_api_key_env(value: str) -> bool:
+    if not _API_KEY_ENV_PATTERN.fullmatch(value):
+        return False
+
+    upper = value.upper()
+
+    if not (upper.endswith("_API_KEY") or upper.endswith("_KEY")):
+        return False
+
+    return not any(marker in upper for marker in _SENSITIVE_ENV_MARKERS)
+
+
+def _normalize_extra_headers(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+
+    headers: dict[str, str] = {}
+
+    for key, item in value.items():
+        if not isinstance(key, str) or not isinstance(item, str):
+            continue
+
+        key = key.strip()
+
+        if (
+            not key
+            or len(key) > 128
+            or len(item) > 4096
+            or key in headers
+            or any(ord(char) < 32 or ord(char) == 127 for char in key)
+            or any(ord(char) < 32 or ord(char) == 127 for char in item)
+        ):
+            continue
+
+        headers[key] = item
+
+        if len(headers) >= 50:
+            break
+
+    return headers
 
 
 def _valid_provider_base_url(value: Any) -> bool:
@@ -186,8 +246,10 @@ def _normalize_provider_profile(name: str, value: Any) -> dict[str, Any] | None:
 
     api_key_env = profile.get("api_key_env", "")
 
-    if not isinstance(api_key_env, str) or len(api_key_env) > 255:
+    if not isinstance(api_key_env, str) or not _valid_api_key_env(api_key_env.strip()):
         profile["api_key_env"] = ""
+    else:
+        profile["api_key_env"] = api_key_env.strip()
 
     try:
         timeout = float(profile.get("timeout", 300.0))
@@ -242,20 +304,12 @@ def _normalize_provider_profile(name: str, value: Any) -> dict[str, Any] | None:
 
     profile["capabilities"] = normalized_capabilities
 
-    extra_headers = profile.get("extra_headers", {})
-
-    if not isinstance(extra_headers, dict):
-        extra_headers = {}
-
-    profile["extra_headers"] = {
-        str(key): str(value)
-        for key, value in extra_headers.items()
-        if isinstance(key, str) and isinstance(value, str)
-    }
+    profile["extra_headers"] = _normalize_extra_headers(profile.get("extra_headers", {}))
 
     extra_body = profile.get("extra_body", {})
     profile["extra_body"] = deepcopy(extra_body) if isinstance(extra_body, dict) else {}
-    profile["verify_ssl"] = bool(profile.get("verify_ssl", True))
+    verify_ssl = profile.get("verify_ssl", True)
+    profile["verify_ssl"] = verify_ssl if isinstance(verify_ssl, bool) else True
 
     return profile
 

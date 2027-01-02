@@ -178,6 +178,35 @@ def test_validate_config_normalizes_llm_providers():
     assert providers["ollama"]["extra_body"] == {"keep_alive": "5m"}
 
 
+def test_validate_config_rejects_sensitive_or_invalid_provider_secrets():
+    config = config_module.validate_config(
+        {
+            "llm_providers": {
+                "safe": {
+                    "base_url": "https://safe.test/v1",
+                    "api_key_env": "MY_PROVIDER_API_KEY",
+                    "verify_ssl": "false",
+                    "extra_headers": {
+                        "X-Good": "value",
+                        "X-Bad": "value\r\nInjected: yes",
+                    },
+                },
+                "unsafe": {
+                    "base_url": "https://unsafe.test/v1",
+                    "api_key_env": "DB_PASSWORD",
+                },
+            }
+        }
+    )
+
+    safe = config["llm_providers"]["safe"]
+
+    assert safe["api_key_env"] == "MY_PROVIDER_API_KEY"
+    assert safe["verify_ssl"] is True
+    assert safe["extra_headers"] == {"X-Good": "value"}
+    assert config["llm_providers"]["unsafe"]["api_key_env"] == ""
+
+
 def test_validate_config_migrates_legacy_openai_settings():
     config = config_module.validate_config(
         {

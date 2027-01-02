@@ -85,6 +85,12 @@ def test_invalid_profile_is_rejected():
     with pytest.raises(ValueError, match="credentials"):
         OpenAICompatibleProvider(make_profile(base_url="https://user:pass@example.test"))
 
+    with pytest.raises(ValueError, match="api_key_env"):
+        OpenAICompatibleProvider(make_profile(api_key_env="DB_PASSWORD"))
+
+    with pytest.raises(ValueError, match="api_key_env"):
+        OpenAICompatibleProvider(make_profile(api_key_env="AWS_SECRET_ACCESS_KEY"))
+
 
 def test_generate_non_stream_normalizes_message(provider, monkeypatch):
     requests = []

@@ -528,19 +528,12 @@ async def websocket(ws: WebSocket):
             local_models = getattr(provider, "local_models", True)
 
             model_name = (request.model or "").strip()
-            default_model = getattr(provider, "default_model", "")
-
-            if not isinstance(default_model, str):
-                default_model = ""
-
-            if not model_name:
-                model_name = default_model or cfg.get("llm_model", "")
 
             if not model_name:
                 await _send_ws_error(
                     ws,
                     "MODEL_NOT_CONFIGURED",
-                    "No LLM model is configured.",
+                    "No LLM model was provided in the request.",
                 )
                 continue
 
@@ -1092,12 +1085,10 @@ async def get_models(model_type: str, provider: str | None = None, selected: boo
         ):
             provider = selected_provider
             include_selection = True
-            configured_model = cfg.get("llm_model", "")
-            selected_model = configured_model if isinstance(configured_model, str) else ""
             default_model = getattr(ai_provider, "default_model", "")
 
-            if not selected_model and isinstance(default_model, str):
-                selected_model = default_model
+            if isinstance(default_model, str):
+                selected_model = default_model.strip()
 
     if provider:
         ai_provider = AIRegistry().get(provider)
@@ -1183,6 +1174,7 @@ async def update_cfg(new_cfg: ConfigRequest):
         **current_cfg,
         **new_values,
     }
+    updated_cfg.pop("llm_model", None)
 
     new_providers = new_values.get("llm_providers")
 

@@ -118,6 +118,7 @@ The `DATA` directory is automatically created, but a custom path can be configur
 ## LLM providers
 
 - `llm_provider` selects the text inference provider. It can be `llamacpp` (default) or the name of an OpenAI-compatible profile configured in `llm_providers`.
+- The model used for each chat turn is sent by the client in the WebSocket payload alongside the prompt (`model` field). It is not stored as a global setting in `config.json`; legacy `llm_model` entries are ignored and removed on the next config write.
 - OpenAI-compatible profiles talk to any `/chat/completions` API, including OpenAI, llama.cpp `llama-server`, Ollama's OpenAI-compatible endpoint and LM Studio.
 - Each profile supports `base_url`, `api_key_env`, `timeout`, `model`, `models`, `capabilities`, `extra_headers`, `extra_body` and `verify_ssl`.
 - Capabilities are explicit. `streaming`, `tools`, `tool_choice`, `vision`, `response_format`, `max_completion_tokens` and `list_models` prevent the provider from sending features that a server may not implement. When streaming is disabled, the provider falls back to a non-streaming request.

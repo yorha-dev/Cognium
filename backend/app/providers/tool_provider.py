@@ -551,13 +551,18 @@ class SummarizeTool(SingletonTool):
         if not isinstance(default_model, str):
             default_model = ""
 
-        model_name = cfg.get("llm_model") or default_model
+        loaded_model = getattr(model, "model_name", "")
+
+        if not isinstance(loaded_model, str):
+            loaded_model = ""
+
+        model_name = default_model or loaded_model
 
         if not model_name:
             model_path = model.get_model_path()
 
             if not model_path:
-                raise RuntimeError("llm_model is not configured and no text model is loaded")
+                raise RuntimeError("No text model is available to summarize the document")
 
             model_name = os.path.dirname(model_path).split(PLATFORM_SLASH)[-1]
 

@@ -41,7 +41,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "You are an Artificial inteligence assistant built to answer in the question`s language."
     ),
     "llm_provider": "llamacpp",
-    "llm_model": "",
     "llm_providers": {
         "openai": {
             "base_url": "https://api.openai.com/v1",
@@ -98,7 +97,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
 _CONFIG_STR_LIMITS = {
     "sys_prt": 50_000,
     "llm_provider": 255,
-    "llm_model": 255,
     "embedding_model": 255,
     "diffusion_model": 255,
     "stt_model": 255,
@@ -426,6 +424,10 @@ def validate_config(config: dict) -> dict:
 
         validated[key] = max(float_min, min(float_max, float_value))
 
+    # The chat model is selected per request in the chat payload. Drop the old
+    # global llm_model setting from existing config files.
+    validated.pop("llm_model", None)
+
     _migrate_legacy_openai_config(validated)
     validated["llm_providers"] = validate_llm_providers(validated.get("llm_providers"))
 
@@ -525,7 +527,12 @@ def check_cfg_file() -> dict:
         if not isinstance(config, dict):
             raise ValueError("config.json must contain a JSON object")
 
+        had_legacy_llm_model = "llm_model" in config
         config = validate_config(config)
+
+        if had_legacy_llm_model:
+            write_cfg_file(config)
+
         _cache_config(cfg_path, config)
 
         return config

@@ -48,7 +48,7 @@ def test_get_models_selected_uses_configured_provider():
         patch.object(
             routes,
             "check_cfg_file",
-            return_value={"llm_provider": "openai", "llm_model": "gpt-4o-mini"},
+            return_value={"llm_provider": "openai"},
         ),
         patch.object(routes, "AIRegistry") as registry,
     ):
@@ -59,7 +59,7 @@ def test_get_models_selected_uses_configured_provider():
     assert result == {
         "models": ["gpt-4o", "gpt-4o-mini"],
         "provider": "openai",
-        "selected_model": "gpt-4o-mini",
+        "selected_model": "fallback-model",
     }
 
 
@@ -110,9 +110,33 @@ def test_update_cfg_merges_provider_profiles():
 
     written = write_cfg.call_args.args[0]
 
-    assert written["llm_model"] == "old-model"
+    assert "llm_model" not in written
     assert set(written["llm_providers"]) == {"openai", "lmstudio"}
     register.assert_called_once_with(registry.return_value)
+
+
+def test_config_request_has_no_llm_model_field():
+    from backend.app.routes.api_schema import ConfigRequest
+
+    assert "llm_model" not in ConfigRequest.model_fields
+
+
+def test_ws_chat_request_accepts_model_in_payload():
+    from backend.app.routes.api_schema import WSChatRequest
+
+    request = WSChatRequest.model_validate(
+        {"model": "gpt-4o-mini", "chat_id": 1, "content": "hello"}
+    )
+
+    assert request.model == "gpt-4o-mini"
+
+
+def test_ws_chat_request_without_model_has_no_config_fallback():
+    from backend.app.routes.api_schema import WSChatRequest
+
+    request = WSChatRequest.model_validate({"chat_id": 1, "content": "hello"})
+
+    assert request.model is None
 
 
 def test_update_cfg_deep_merges_provider_profile_and_skips_unchanged_registration():

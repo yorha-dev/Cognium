@@ -31,7 +31,6 @@ class MsgModelRequest(BaseModel):
 class ConfigRequest(BaseModel):
     sys_prt: str = Field(max_length=50_000)
     llm_provider: str = Field(default="llamacpp", max_length=255)
-    llm_model: str = Field(max_length=255)
     llm_providers: dict[str, Any] | None = None
     embedding_model: str = Field(max_length=255)
     diffusion_model: str = Field(max_length=255)

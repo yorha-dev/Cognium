@@ -59,12 +59,12 @@ def test_check_cfg_file_reloads_after_write(tmp_path, monkeypatch):
 
     config_module.check_cfg_file()
 
-    new_config = {**config_module.DEFAULT_CONFIG, "llm_model": "updated-model"}
+    new_config = {**config_module.DEFAULT_CONFIG, "temp": 0.25}
     config_module.write_cfg_file(new_config)
 
     config = config_module.check_cfg_file()
 
-    assert config["llm_model"] == "updated-model"
+    assert config["temp"] == 0.25
 
 
 def test_check_cfg_file_cache_is_path_scoped(tmp_path, monkeypatch):
@@ -79,6 +79,17 @@ def test_check_cfg_file_cache_is_path_scoped(tmp_path, monkeypatch):
 
     assert config == config_module.DEFAULT_CONFIG
     assert (second_path / "Config" / "config.json").is_file()
+
+
+def test_default_config_has_no_llm_model():
+    assert "llm_model" not in config_module.DEFAULT_CONFIG
+    assert "llm_model" not in config_module._CONFIG_STR_LIMITS
+
+
+def test_validate_config_removes_legacy_llm_model():
+    config = config_module.validate_config({"llm_model": "old-model"})
+
+    assert "llm_model" not in config
 
 
 def test_check_cfg_file_validates_and_fills_defaults(tmp_path, monkeypatch):
@@ -103,7 +114,9 @@ def test_check_cfg_file_validates_and_fills_defaults(tmp_path, monkeypatch):
 
     config = config_module.check_cfg_file()
 
-    assert config["llm_model"] == "custom-model"
+    assert "llm_model" not in config
+    persisted = json.loads((config_dir / "config.json").read_text(encoding="UTF-8"))
+    assert "llm_model" not in persisted
     assert config["temp"] == config_module.DEFAULT_CONFIG["temp"]
     assert config["top_k"] == 1
     assert config["memory_enabled"] is False

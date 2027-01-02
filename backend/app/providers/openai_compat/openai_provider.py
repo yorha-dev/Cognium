@@ -282,7 +282,7 @@ class OpenAICompatibleProvider(AIProvider):
                     if extension in ("jpeg", "jpg", "png") and att_name not in image_names:
                         image_names.append(att_name)
 
-        documents = get_documents_by_names(image_names)
+        documents = get_documents_by_names(image_names) if image_names else []
         documents_by_name = {document.name: document for document in documents}
 
         for index, msg in enumerate(ctx):
@@ -298,7 +298,7 @@ class OpenAICompatibleProvider(AIProvider):
                     extra_fields[field_name] = msg[field_name]
 
             if vision:
-                message = {"role": msg.get("role", "user"), "content": [], **extra_fields}
+                image_parts = []
                 include_images = history_images or index == last_user_index
 
                 for att_name in att_names:
@@ -308,7 +308,7 @@ class OpenAICompatibleProvider(AIProvider):
                         att = documents_by_name.get(att_name)
 
                         if include_images and att and msg.get("role") == "user":
-                            message["content"].append(
+                            image_parts.append(
                                 {
                                     "type": "image_url",
                                     "image_url": {"url": self._convert_img_2_base64(att.uri)},
@@ -319,8 +319,19 @@ class OpenAICompatibleProvider(AIProvider):
                     else:
                         att_str += f"<attachment>{att_name}</attachment>\n"
 
-                message["content"].append({"type": "text", "text": att_str + content})
-                messages.append(message)
+                text_content = att_str + content
+                content_value: Any = (
+                    [*image_parts, {"type": "text", "text": text_content}]
+                    if image_parts
+                    else text_content
+                )
+                messages.append(
+                    {
+                        "role": msg.get("role", "user"),
+                        "content": content_value,
+                        **extra_fields,
+                    }
+                )
             else:
                 if att_names:
                     att_str = "<attachment>\n"

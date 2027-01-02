@@ -518,6 +518,43 @@ def test_format_ctx_uses_image_parts_when_vision_is_declared():
     assert messages[0]["content"][1]["text"] == "describe"
 
 
+def test_format_ctx_keeps_string_content_without_images_when_vision_enabled():
+    profile = make_profile(
+        capabilities={
+            "streaming": True,
+            "tools": True,
+            "tool_choice": True,
+            "vision": True,
+            "vision_models": [],
+            "response_format": True,
+            "max_completion_tokens": False,
+            "list_models": True,
+        }
+    )
+    provider = OpenAICompatibleProvider(profile)
+    provider.load_model("vision-model")
+
+    with (
+        patch.object(
+            openai_module,
+            "check_cfg_file",
+            return_value={"vision_history_images": False},
+        ),
+        patch.object(openai_module, "get_documents_by_names") as get_documents,
+    ):
+        messages = provider.format_ctx(
+            [
+                {"role": "user", "content": "hi"},
+                {"role": "tool", "tool_call_id": "call_1", "name": "rag", "content": "result"},
+            ]
+        )
+
+    get_documents.assert_not_called()
+    assert messages[0]["content"] == "hi"
+    assert messages[1]["content"] == "result"
+    assert messages[1]["tool_call_id"] == "call_1"
+
+
 def test_format_ctx_falls_back_to_attachment_tags():
     provider = OpenAICompatibleProvider(make_profile())
 

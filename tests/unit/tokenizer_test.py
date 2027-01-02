@@ -97,6 +97,38 @@ def test_count_tokens_falls_back_on_not_implemented(monkeypatch):
     assert tokenizer_module.count_tokens("hello", "gpt-4o", provider) == [6]
 
 
+def test_count_tokens_falls_back_when_provider_tokenizer_fails(monkeypatch):
+    fallback = FakeEncoding([8, 9])
+
+    library = SimpleNamespace(
+        encoding_for_model=MagicMock(return_value=fallback),
+        get_encoding=MagicMock(return_value=fallback),
+    )
+
+    monkeypatch.setattr(tokenizer_module, "tiktoken", library)
+
+    provider = MagicMock()
+    provider.tokenize.side_effect = RuntimeError("Model not loaded")
+
+    assert tokenizer_module.count_tokens("hello", "gpt-4o", provider) == [8, 9]
+
+
+def test_encoding_cache_is_bounded(monkeypatch):
+    fallback = FakeEncoding([1])
+
+    library = SimpleNamespace(
+        encoding_for_model=MagicMock(side_effect=KeyError("unknown")),
+        get_encoding=MagicMock(return_value=fallback),
+    )
+
+    monkeypatch.setattr(tokenizer_module, "tiktoken", library)
+
+    for index in range(tokenizer_module._ENCODING_CACHE_LIMIT + 10):
+        tokenizer_module.tokenize_with_tiktoken("hello", f"model-{index}")
+
+    assert len(tokenizer_module._encoding_cache) <= tokenizer_module._ENCODING_CACHE_LIMIT
+
+
 def test_missing_tiktoken_raises_explicit_error(monkeypatch):
     monkeypatch.setattr(tokenizer_module, "tiktoken", None)
 

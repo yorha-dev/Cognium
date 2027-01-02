@@ -57,3 +57,33 @@ def test_remote_model_name_validation():
     assert not routes._valid_remote_model_name("../model")
     assert routes._valid_remote_model_name("model with space") is False
     assert not routes._valid_remote_model_name("/model")
+
+
+def test_update_cfg_merges_provider_profiles():
+    current_cfg = {
+        "llm_model": "old-model",
+        "llm_providers": {
+            "openai": {"base_url": "https://openai.test/v1"},
+        },
+    }
+    new_cfg = SimpleNamespace(
+        model_dump=lambda exclude_unset: {
+            "llm_providers": {
+                "lmstudio": {"base_url": "http://localhost:1234/v1"},
+            }
+        }
+    )
+
+    with (
+        patch.object(routes, "check_cfg_file", return_value=current_cfg),
+        patch.object(routes, "write_cfg_file") as write_cfg,
+        patch.object(routes, "register_openai_compatible_providers") as register,
+        patch.object(routes, "AIRegistry") as registry,
+    ):
+        asyncio.run(routes.update_cfg(new_cfg))
+
+    written = write_cfg.call_args.args[0]
+
+    assert written["llm_model"] == "old-model"
+    assert set(written["llm_providers"]) == {"openai", "lmstudio"}
+    register.assert_called_once_with(registry.return_value)

@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import re
-import threading
 import time
 import traceback
 from typing import Any
@@ -16,50 +15,28 @@ from error_handler import ErrorCategory, ErrorHandler, ErrorSeverity
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from .async_loop import get_event_loop_runner
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_MCP_TIMEOUT = 30.0
 _SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
-_mcp_loop: asyncio.AbstractEventLoop | None = None
-_mcp_loop_thread: threading.Thread | None = None
-_mcp_loop_lock = threading.Lock()
+_mcp_loop_runner = get_event_loop_runner("mcp")
 
 
 def _get_mcp_loop() -> asyncio.AbstractEventLoop:
     """Return the shared event loop used to keep MCP sessions alive."""
-    global _mcp_loop, _mcp_loop_thread
-
-    with _mcp_loop_lock:
-        if _mcp_loop is None or not _mcp_loop.is_running():
-            loop = asyncio.new_event_loop()
-            thread = threading.Thread(
-                target=loop.run_forever,
-                name="cognium-mcp",
-                daemon=True,
-            )
-            thread.start()
-            _mcp_loop = loop
-            _mcp_loop_thread = thread
-
-        return _mcp_loop
+    return _mcp_loop_runner.get_loop()
 
 
 async def _await_on_mcp_loop(coro):
     """Run a coroutine on the shared MCP loop and await it from any loop."""
-    current = asyncio.get_running_loop()
-    mcp_loop = _get_mcp_loop()
-
-    if current is mcp_loop:
-        return await coro
-
-    future = asyncio.run_coroutine_threadsafe(coro, mcp_loop)
-
-    return await asyncio.wrap_future(future)
+    return await _mcp_loop_runner.await_on(coro)
 
 
 def _submit_to_mcp_loop(coro) -> concurrent.futures.Future:
-    return asyncio.run_coroutine_threadsafe(coro, _get_mcp_loop())
+    return _mcp_loop_runner.submit(coro)
 
 
 def _mcp_timeout() -> float:

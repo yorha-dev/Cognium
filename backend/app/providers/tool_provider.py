@@ -546,7 +546,12 @@ class SummarizeTool(SingletonTool):
                 {"file_name": doc.name, "latency": time.perf_counter() - t_init},
             )
 
-        model_name = cfg.get("llm_model")
+        default_model = getattr(model, "default_model", "")
+
+        if not isinstance(default_model, str):
+            default_model = ""
+
+        model_name = cfg.get("llm_model") or default_model
 
         if not model_name:
             model_path = model.get_model_path()

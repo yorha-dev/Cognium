@@ -1,23 +1,52 @@
+import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 
 import backend.app.providers.openai_compat.openai_provider as openai_module
-from backend.app.providers.openai_compat.openai_provider import OpenAICompatProvider
+from backend.app.providers.openai_compat.openai_provider import (
+    OpenAICompatibleProvider,
+    register_openai_compatible_providers,
+)
+
+
+def make_profile(**overrides):
+    profile = {
+        "name": "test-provider",
+        "base_url": "https://example.test/v1",
+        "api_key_env": "",
+        "timeout": 2.0,
+        "model": "",
+        "models": [],
+        "capabilities": {
+            "streaming": True,
+            "tools": True,
+            "tool_choice": True,
+            "vision": False,
+            "vision_models": [],
+            "response_format": True,
+            "max_completion_tokens": False,
+            "list_models": True,
+        },
+        "extra_headers": {},
+        "extra_body": {},
+        "verify_ssl": True,
+    }
+    profile.update(overrides)
+
+    return profile
 
 
 @pytest.fixture
 def provider():
-    OpenAICompatProvider._instance = None
-    instance = OpenAICompatProvider()
+    instance = OpenAICompatibleProvider(make_profile())
 
     yield instance
 
     instance.dispose_model()
-    OpenAICompatProvider._instance = None
 
 
 @pytest.fixture(autouse=True)
@@ -28,56 +57,35 @@ def clear_image_cache():
 
 
 def install_client(monkeypatch, handler):
-    def client_factory(self, timeout, headers):
-        return httpx.Client(
+    def client_factory(self):
+        return httpx.AsyncClient(
             transport=httpx.MockTransport(handler),
-            timeout=timeout,
-            headers=headers,
+            timeout=self._httpx_timeout(),
+            headers=self._headers(),
+            verify=self._profile.verify_ssl,
         )
 
-    monkeypatch.setattr(OpenAICompatProvider, "_create_client", client_factory)
+    monkeypatch.setattr(OpenAICompatibleProvider, "_create_client", client_factory)
 
 
-def test_name_and_model_type():
-    provider = OpenAICompatProvider()
+def test_metadata_and_default_model():
+    provider = OpenAICompatibleProvider(make_profile(model="local-model"))
 
-    assert provider.name == "openai"
+    assert provider.name == "test-provider"
     assert provider.model_type == "text"
     assert provider.local_models is False
+    assert provider.default_model == "local-model"
 
 
-def test_load_creates_client_and_detects_vision(provider, monkeypatch):
-    install_client(monkeypatch, lambda request: httpx.Response(200, json={}))
-
-    provider.load_model(
-        "gpt-4o-mini",
-        openai_base_url="https://example.test/v1",
-        openai_timeout=12,
-    )
-
-    assert isinstance(provider._model, httpx.Client)
-    assert provider._base_url_value == "https://example.test/v1"
-    assert provider._supports_vision is True
-
-    provider.dispose_model()
-    provider.load_model(
-        "text-only-model",
-        openai_base_url="https://example.test/v1",
-        openai_vision_models="",
-    )
-
-    assert provider._supports_vision is False
-
-
-def test_base_url_rejects_invalid_values(provider):
-    with pytest.raises(ValueError, match="HTTP"):
-        provider._client_settings({"openai_base_url": "ftp://example.test"})
+def test_invalid_profile_is_rejected():
+    with pytest.raises(ValueError, match="base_url"):
+        OpenAICompatibleProvider(make_profile(base_url="ftp://example.test"))
 
     with pytest.raises(ValueError, match="credentials"):
-        provider._client_settings({"openai_base_url": "https://user:pass@example.test"})
+        OpenAICompatibleProvider(make_profile(base_url="https://user:pass@example.test"))
 
 
-def test_generate_non_stream_returns_message_dict(provider, monkeypatch):
+def test_generate_non_stream_normalizes_message(provider, monkeypatch):
     requests = []
 
     def handler(request):
@@ -107,7 +115,6 @@ def test_generate_non_stream_returns_message_dict(provider, monkeypatch):
             tools=[{"type": "function", "function": {"name": "rag"}}],
             tool_choice="auto",
             response_format={"type": "json_object"},
-            openai_base_url="https://example.test/v1",
         )
 
     assert result.content == {"role": "assistant", "content": "Hello"}
@@ -123,6 +130,74 @@ def test_generate_non_stream_returns_message_dict(provider, monkeypatch):
     assert payload["tools"][0]["function"]["name"] == "rag"
     assert payload["tool_choice"] == "auto"
     assert payload["response_format"] == {"type": "json_object"}
+
+
+def test_extra_body_cannot_override_core_payload_fields(provider, monkeypatch):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "OK"}}]},
+        )
+
+    install_client(monkeypatch, handler)
+    provider._profile.extra_body = {"stream": False, "keep_alive": "5m"}
+
+    with patch.object(openai_module, "get_documents_by_names", return_value=[]):
+        provider.generate(
+            "gpt-4o",
+            messages=[{"role": "user", "content": "Hi"}],
+            stream=False,
+        )
+
+    payload = json.loads(requests[0].content)
+
+    assert payload["stream"] is False
+    assert payload["keep_alive"] == "5m"
+
+
+def test_generate_normalizes_native_tool_call(provider, monkeypatch):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "rag",
+                                        "arguments": '{"query": "x"}',
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            },
+        )
+
+    install_client(monkeypatch, handler)
+
+    with patch.object(openai_module, "get_documents_by_names", return_value=[]):
+        result = provider.generate(
+            "gpt-4o",
+            messages=[{"role": "user", "content": "Search"}],
+            stream=False,
+            tools=[{"type": "function", "function": {"name": "rag"}}],
+        )
+
+    decision = json.loads(result.content["content"])
+
+    assert decision == {"tool_name": "rag", "parameters": {"query": "x"}}
 
 
 def test_generate_stream_parses_sse(provider, monkeypatch):
@@ -143,7 +218,6 @@ def test_generate_stream_parses_sse(provider, monkeypatch):
             "gpt-4o",
             messages=[{"role": "user", "content": "Hi"}],
             stream=True,
-            openai_base_url="https://example.test/v1",
         )
         chunks = list(stream)
 
@@ -151,10 +225,52 @@ def test_generate_stream_parses_sse(provider, monkeypatch):
     assert chunks[-1].metadata["finish_reason"] == "stop"
 
 
-def test_generate_registers_http_error_without_leaking_key(provider, monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "secret-key")
+def test_generate_timeout_is_normalized(provider, monkeypatch):
+    class SlowTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            timeout = request.extensions.get("timeout", {}).get("read")
+
+            try:
+                async with asyncio.timeout(timeout):
+                    await asyncio.sleep(0.2)
+            except TimeoutError as err:
+                raise httpx.ReadTimeout("Request timed out", request=request) from err
+
+            return httpx.Response(200, json={"choices": []})
+
+    def client_factory(self):
+        return httpx.AsyncClient(
+            transport=SlowTransport(),
+            timeout=self._httpx_timeout(),
+            headers=self._headers(),
+        )
+
+    monkeypatch.setattr(OpenAICompatibleProvider, "_create_client", client_factory)
+    monkeypatch.setattr(provider._profile, "timeout", 0.01)
+
+    with (
+        patch.object(openai_module, "get_documents_by_names", return_value=[]),
+        patch.object(openai_module, "ErrorHandler") as error_handler,
+        pytest.raises(RuntimeError),
+    ):
+        provider.generate(
+            "gpt-4o",
+            messages=[{"role": "user", "content": "Hi"}],
+            stream=False,
+        )
+
+    kwargs = error_handler.return_value.register.call_args.kwargs
+
+    assert kwargs["code"] == "OPENAI_COMPAT_TIMEOUT"
+    assert kwargs["source"] == "openai_compat:test-provider"
+
+
+def test_generate_registers_http_error_without_leaking_key(monkeypatch):
+    monkeypatch.setenv("TEST_OPENAI_KEY", "secret-key")
+    provider = OpenAICompatibleProvider(make_profile(api_key_env="TEST_OPENAI_KEY"))
 
     def handler(request):
+        assert request.headers["Authorization"] == "Bearer secret-key"
         return httpx.Response(429, json={"error": {"message": "rate limited"}})
 
     install_client(monkeypatch, handler)
@@ -168,21 +284,118 @@ def test_generate_registers_http_error_without_leaking_key(provider, monkeypatch
             "gpt-4o",
             messages=[{"role": "user", "content": "Hi"}],
             stream=False,
-            openai_base_url="https://example.test/v1",
         )
 
-    error_handler.return_value.register.assert_called_once()
+    provider.dispose_model()
     kwargs = error_handler.return_value.register.call_args.kwargs
 
-    assert kwargs["code"] == "OPENAI_REQUEST_ERROR"
+    assert kwargs["code"] == "OPENAI_COMPAT_HTTP_ERROR"
     assert "secret-key" not in kwargs["detail"]
     assert "rate limited" in kwargs["detail"]
 
 
-def test_format_ctx_uses_image_parts_when_vision_supported(provider):
-    provider._supports_vision = True
-    documents = [SimpleNamespace(name="photo.png", uri="/tmp/photo.png")]
+def test_capabilities_strip_unsupported_request_fields(monkeypatch):
+    requests = []
 
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "OK"}}]},
+        )
+
+    install_client(monkeypatch, handler)
+
+    profile = make_profile(
+        capabilities={
+            "streaming": True,
+            "tools": False,
+            "tool_choice": False,
+            "vision": False,
+            "vision_models": [],
+            "response_format": False,
+            "max_completion_tokens": True,
+            "list_models": True,
+        }
+    )
+    provider = OpenAICompatibleProvider(profile)
+
+    with (
+        patch.object(openai_module, "get_documents_by_names", return_value=[]),
+    ):
+        provider.generate(
+            "gpt-4o",
+            messages=[{"role": "user", "content": "Hi"}],
+            stream=False,
+            max_tokens=64,
+            tools=[{"type": "function", "function": {"name": "rag"}}],
+            tool_choice="auto",
+            response_format={"type": "json_object"},
+        )
+
+    payload = json.loads(requests[0].content)
+
+    assert "tools" not in payload
+    assert "tool_choice" not in payload
+    assert "response_format" not in payload
+    assert payload["max_completion_tokens"] == 64
+
+
+def test_streaming_fallback_uses_non_stream_when_unsupported(monkeypatch):
+    def handler(request):
+        payload = json.loads(request.content)
+        assert payload["stream"] is False
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "Done"}}]},
+        )
+
+    install_client(monkeypatch, handler)
+
+    profile = make_profile(
+        capabilities={
+            "streaming": False,
+            "tools": True,
+            "tool_choice": True,
+            "vision": False,
+            "vision_models": [],
+            "response_format": True,
+            "max_completion_tokens": False,
+            "list_models": True,
+        }
+    )
+    provider = OpenAICompatibleProvider(profile)
+
+    with patch.object(openai_module, "get_documents_by_names", return_value=[]):
+        chunks = list(
+            provider.generate(
+                "gpt-4o",
+                messages=[{"role": "user", "content": "Hi"}],
+                stream=True,
+            )
+        )
+
+    assert [chunk.content for chunk in chunks] == ["Done"]
+    assert chunks[0].metadata["finish_reason"] == "stop"
+
+
+def test_format_ctx_uses_image_parts_when_vision_is_declared():
+    profile = make_profile(
+        capabilities={
+            "streaming": True,
+            "tools": True,
+            "tool_choice": True,
+            "vision": True,
+            "vision_models": ["vision-model"],
+            "response_format": True,
+            "max_completion_tokens": False,
+            "list_models": True,
+        }
+    )
+    provider = OpenAICompatibleProvider(profile)
+    provider.load_model("vision-model")
+
+    documents = [SimpleNamespace(name="photo.png", uri="/tmp/photo.png")]
     ctx = [
         {
             "role": "user",
@@ -211,8 +424,8 @@ def test_format_ctx_uses_image_parts_when_vision_supported(provider):
     assert messages[0]["content"][1]["text"] == "describe"
 
 
-def test_format_ctx_falls_back_to_attachment_tags(provider):
-    provider._supports_vision = False
+def test_format_ctx_falls_back_to_attachment_tags():
+    provider = OpenAICompatibleProvider(make_profile())
 
     with (
         patch.object(
@@ -235,7 +448,13 @@ def test_format_ctx_falls_back_to_attachment_tags(provider):
     assert messages[0]["content"] == "<attachment>\nnotes.txt</attachment>\nread"
 
 
-def test_list_models_parses_ids(provider, monkeypatch):
+def test_list_models_uses_explicit_configuration():
+    provider = OpenAICompatibleProvider(make_profile(models=["local-a", "local-b"]))
+
+    assert provider.list_models() == ["local-a", "local-b"]
+
+
+def test_list_models_queries_remote_endpoint(provider, monkeypatch):
     def handler(request):
         assert request.url.path == "/v1/models"
         return httpx.Response(
@@ -251,15 +470,57 @@ def test_list_models_parses_ids(provider, monkeypatch):
 
     install_client(monkeypatch, handler)
 
-    models = provider.list_models(openai_base_url="https://example.test/v1")
+    assert provider.list_models() == ["alpha", "zephyr"]
 
-    assert models == ["alpha", "zephyr"]
+
+def test_list_models_disabled_without_explicit_models(provider):
+    profile = make_profile(
+        capabilities={
+            "streaming": True,
+            "tools": True,
+            "tool_choice": True,
+            "vision": False,
+            "vision_models": [],
+            "response_format": True,
+            "max_completion_tokens": False,
+            "list_models": False,
+        }
+    )
+    provider = OpenAICompatibleProvider(profile)
+
+    assert provider.list_models() == []
 
 
 def test_model_name_allows_vendor_prefix_but_rejects_traversal(provider):
-    provider.load_model("vendor/model", openai_base_url="https://example.test/v1")
+    provider.load_model("vendor/model")
 
     assert provider.model_name == "vendor/model"
 
     with pytest.raises(ValueError, match="Invalid model name"):
         provider.load_model("../model")
+
+
+def test_register_openai_compatible_providers_skips_invalid_and_reserved():
+    registry = MagicMock()
+    registry.providers = ["openai", "llamacpp", "bad name"]
+    registry.get.side_effect = lambda name: {
+        "openai": OpenAICompatibleProvider(make_profile(name="openai")),
+        "llamacpp": SimpleNamespace(),
+    }.get(name)
+
+    cfg = {
+        "llm_providers": {
+            "openai": make_profile(name="openai", base_url="https://openai.test/v1"),
+            "llamacpp": make_profile(name="llamacpp", base_url="https://local.test/v1"),
+            "bad name": make_profile(name="bad name", base_url="https://bad.test/v1"),
+            "invalid": {"base_url": "ftp://invalid.test"},
+        }
+    }
+
+    with patch.object(openai_module, "check_cfg_file", return_value=cfg):
+        register_openai_compatible_providers(registry)
+
+    registered_names = [call.args[0].name for call in registry.register.call_args_list]
+
+    assert registry.unregister.call_args_list[0].args == ("openai",)
+    assert registered_names == ["openai"]

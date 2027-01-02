@@ -113,14 +113,61 @@ The `DATA` directory is automatically created, but a custom path can be configur
 - **`DB_SQLITE_MODE`**: SQLite mode when `DB_PERSISTENT` is false. Use `memory` for an in-memory database or `file` for a local SQLite file with WAL. (Default is memory)
 - **`DB_SQLITE_PATH`**: Optional path for the SQLite file when `DB_SQLITE_MODE=file`. (Default is `DATA/cognium.sqlite`)
 - **`EMBEDDING_DIM`**: Embedding vector dimension used by the database schema. It must match the selected embedding model. (Default is 1024)
-- **`OPENAI_API_KEY`** or **`COGNIUM_OPENAI_API_KEY`**: Optional API key for the OpenAI-compatible provider. It is only read from the environment and is never stored in `config.json`.
+- **`OPENAI_API_KEY`**: Optional API key for the default OpenAI-compatible profile. The variable name can be changed per profile with `llm_providers.<name>.api_key_env`; keys are only read from the environment and are never stored in `config.json`.
 
 ## LLM providers
 
-- `llm_provider` selects the text inference provider. Supported values include `llamacpp` (default) and `openai`.
-- The `openai` provider talks to any OpenAI-compatible `/chat/completions` API. Configure `openai_base_url` (for example, `https://api.openai.com/v1` or a local server URL) and `openai_timeout`.
-- Image attachments are sent as multimodal `image_url` parts when the selected model supports vision. Use `openai_vision_models` with a comma-separated list of model IDs to override the built-in model-name heuristic.
-- `GET /models/providers/{type}` lists registered providers for a model type; `GET /models/{type}?provider=<name>` lists models from a provider that supports remote discovery.
+- `llm_provider` selects the text inference provider. It can be `llamacpp` (default) or the name of an OpenAI-compatible profile configured in `llm_providers`.
+- OpenAI-compatible profiles talk to any `/chat/completions` API, including OpenAI, llama.cpp `llama-server`, Ollama's OpenAI-compatible endpoint and LM Studio.
+- Each profile supports `base_url`, `api_key_env`, `timeout`, `model`, `models`, `capabilities`, `extra_headers`, `extra_body` and `verify_ssl`.
+- Capabilities are explicit. `streaming`, `tools`, `tool_choice`, `vision`, `response_format`, `max_completion_tokens` and `list_models` prevent the provider from sending features that a server may not implement. When streaming is disabled, the provider falls back to a non-streaming request.
+- Image attachments are sent as multimodal `image_url` parts only when `capabilities.vision` is enabled and the selected model is allowed by `capabilities.vision_models`.
+- `GET /models/providers/{type}` lists registered providers for a model type; `GET /models/{type}?provider=<name>` lists models from a provider that supports remote discovery or explicit `models`.
+
+Example `config.json` profiles:
+
+```json
+{
+  "llm_provider": "lmstudio",
+  "llm_providers": {
+    "openai": {
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "timeout": 300,
+      "capabilities": {
+        "streaming": true,
+        "tools": true,
+        "tool_choice": true,
+        "vision": false,
+        "response_format": true,
+        "list_models": true
+      }
+    },
+    "llama-server": {
+      "base_url": "http://127.0.0.1:8080/v1",
+      "timeout": 120,
+      "model": "local-model",
+      "capabilities": {
+        "streaming": true,
+        "tools": false,
+        "tool_choice": false,
+        "vision": false,
+        "response_format": false,
+        "list_models": false
+      }
+    },
+    "ollama": {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "timeout": 120,
+      "model": "qwen2.5-coder"
+    },
+    "lmstudio": {
+      "base_url": "http://127.0.0.1:1234/v1",
+      "timeout": 120
+    }
+  }
+}
+```
 
 ## Database notes
 - `SQLModel.metadata.create_all()` creates missing tables but does not migrate existing schemas.

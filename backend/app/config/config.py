@@ -1,14 +1,19 @@
 import contextlib
 import json
+import logging
 import math
 import os
+import re
 import tempfile
 import threading
 from copy import deepcopy
 from platform import system
-from typing import Any
+from typing import Any, cast
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
@@ -37,9 +42,28 @@ DEFAULT_CONFIG: dict[str, Any] = {
     ),
     "llm_provider": "llamacpp",
     "llm_model": "",
-    "openai_base_url": "https://api.openai.com/v1",
-    "openai_timeout": 300.0,
-    "openai_vision_models": "",
+    "llm_providers": {
+        "openai": {
+            "base_url": "https://api.openai.com/v1",
+            "api_key_env": "OPENAI_API_KEY",
+            "timeout": 300.0,
+            "model": "",
+            "models": [],
+            "capabilities": {
+                "streaming": True,
+                "tools": True,
+                "tool_choice": True,
+                "vision": False,
+                "vision_models": [],
+                "response_format": True,
+                "max_completion_tokens": False,
+                "list_models": True,
+            },
+            "extra_headers": {},
+            "extra_body": {},
+            "verify_ssl": True,
+        }
+    },
     "embedding_model": "",
     "diffusion_model": "",
     "temp": 0.8,
@@ -75,8 +99,6 @@ _CONFIG_STR_LIMITS = {
     "sys_prt": 50_000,
     "llm_provider": 255,
     "llm_model": 255,
-    "openai_base_url": 500,
-    "openai_vision_models": 2000,
     "embedding_model": 255,
     "diffusion_model": 255,
     "stt_model": 255,
@@ -110,8 +132,185 @@ _CONFIG_FLOAT_RANGES = {
     "min_p": (0.0, 1.0),
     "tts_speed": (0.5, 2.0),
     "memory_timeout": (0.1, 3600.0),
-    "openai_timeout": (1.0, 3600.0),
 }
+
+
+_PROVIDER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+_DEFAULT_PROVIDER_CAPABILITIES = {
+    "streaming": True,
+    "tools": True,
+    "tool_choice": True,
+    "vision": False,
+    "vision_models": [],
+    "response_format": False,
+    "max_completion_tokens": False,
+    "list_models": True,
+}
+_PROVIDER_CAPABILITY_BOOLS = (
+    "streaming",
+    "tools",
+    "tool_choice",
+    "vision",
+    "response_format",
+    "max_completion_tokens",
+    "list_models",
+)
+
+
+def _valid_provider_base_url(value: Any) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+
+    parsed = urlparse(value.strip())
+
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(parsed.netloc)
+        and not (parsed.username or parsed.password)
+    )
+
+
+def _normalize_provider_profile(name: str, value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        logger.warning("Ignoring LLM provider profile %s: expected an object", name)
+        return None
+
+    if not _valid_provider_base_url(value.get("base_url")):
+        logger.warning("Ignoring LLM provider profile %s: invalid base_url", name)
+        return None
+
+    default_profile = deepcopy(DEFAULT_CONFIG["llm_providers"].get(name, {}))
+    profile = {**default_profile, **deepcopy(value)}
+
+    profile["base_url"] = value["base_url"].strip().rstrip("/")
+
+    api_key_env = profile.get("api_key_env", "")
+
+    if not isinstance(api_key_env, str) or len(api_key_env) > 255:
+        profile["api_key_env"] = ""
+
+    try:
+        timeout = float(profile.get("timeout", 300.0))
+    except (TypeError, ValueError):
+        timeout = 300.0
+
+    if not math.isfinite(timeout):
+        timeout = 300.0
+
+    profile["timeout"] = max(1.0, min(timeout, 3600.0))
+
+    model = profile.get("model", "")
+    profile["model"] = model.strip() if isinstance(model, str) and len(model) <= 255 else ""
+
+    models = profile.get("models", [])
+
+    if not isinstance(models, list):
+        models = []
+
+    profile["models"] = [
+        model.strip()
+        for model in models
+        if isinstance(model, str) and model.strip() and len(model.strip()) <= 255
+    ][:100]
+
+    capabilities = profile.get("capabilities", {})
+
+    if not isinstance(capabilities, dict):
+        capabilities = {}
+
+    normalized_capabilities = dict(
+        default_profile.get("capabilities", _DEFAULT_PROVIDER_CAPABILITIES)
+    )
+
+    for key in _PROVIDER_CAPABILITY_BOOLS:
+        capability = capabilities.get(key, normalized_capabilities.get(key, False))
+        normalized_capabilities[key] = capability if isinstance(capability, bool) else False
+
+    vision_models = capabilities.get(
+        "vision_models",
+        normalized_capabilities.get("vision_models", []),
+    )
+
+    if not isinstance(vision_models, list):
+        vision_models = []
+
+    normalized_capabilities["vision_models"] = [
+        model.strip()
+        for model in vision_models
+        if isinstance(model, str) and model.strip() and len(model.strip()) <= 255
+    ][:100]
+
+    profile["capabilities"] = normalized_capabilities
+
+    extra_headers = profile.get("extra_headers", {})
+
+    if not isinstance(extra_headers, dict):
+        extra_headers = {}
+
+    profile["extra_headers"] = {
+        str(key): str(value)
+        for key, value in extra_headers.items()
+        if isinstance(key, str) and isinstance(value, str)
+    }
+
+    extra_body = profile.get("extra_body", {})
+    profile["extra_body"] = deepcopy(extra_body) if isinstance(extra_body, dict) else {}
+    profile["verify_ssl"] = bool(profile.get("verify_ssl", True))
+
+    return profile
+
+
+def validate_llm_providers(value: Any) -> dict[str, Any]:
+    if value is None:
+        return cast(dict[str, Any], deepcopy(DEFAULT_CONFIG["llm_providers"]))
+
+    if not isinstance(value, dict):
+        logger.warning("Ignoring llm_providers: expected an object")
+        return cast(dict[str, Any], deepcopy(DEFAULT_CONFIG["llm_providers"]))
+
+    profiles: dict[str, Any] = {}
+
+    for name, profile in value.items():
+        if not isinstance(name, str) or not _PROVIDER_NAME_PATTERN.fullmatch(name):
+            logger.warning("Ignoring LLM provider profile with invalid name")
+            continue
+
+        normalized = _normalize_provider_profile(name, profile)
+
+        if normalized is not None:
+            profiles[name] = normalized
+
+    return profiles
+
+
+def _migrate_legacy_openai_config(validated: dict[str, Any]) -> None:
+    base_url = validated.pop("openai_base_url", None)
+    timeout = validated.pop("openai_timeout", None)
+    vision_models = validated.pop("openai_vision_models", None)
+
+    if base_url is None and timeout is None and vision_models is None:
+        return
+
+    profiles = validated.setdefault("llm_providers", deepcopy(DEFAULT_CONFIG["llm_providers"]))
+
+    if not isinstance(profiles, dict):
+        profiles = deepcopy(DEFAULT_CONFIG["llm_providers"])
+        validated["llm_providers"] = profiles
+
+    profile = profiles.setdefault("openai", deepcopy(DEFAULT_CONFIG["llm_providers"]["openai"]))
+
+    if isinstance(base_url, str) and base_url.strip():
+        profile["base_url"] = base_url.strip().rstrip("/")
+
+    if timeout is not None:
+        profile["timeout"] = timeout
+
+    if isinstance(vision_models, str) and vision_models.strip():
+        capabilities = profile.setdefault("capabilities", {})
+        capabilities["vision"] = True
+        capabilities["vision_models"] = [
+            model.strip() for model in vision_models.split(",") if model.strip()
+        ]
 
 
 def validate_config(config: dict) -> dict:
@@ -172,6 +371,9 @@ def validate_config(config: dict) -> dict:
                 float_value = float(default)
 
         validated[key] = max(float_min, min(float_max, float_value))
+
+    _migrate_legacy_openai_config(validated)
+    validated["llm_providers"] = validate_llm_providers(validated.get("llm_providers"))
 
     return validated
 

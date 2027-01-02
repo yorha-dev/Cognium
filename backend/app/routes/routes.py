@@ -44,6 +44,7 @@ from providers import (
     TTSProvider,
     TTSRegistry,
     markdown_to_tts,
+    register_openai_compatible_providers,
 )
 from providers.tokenizer import count_tokens
 from pydantic import ValidationError
@@ -521,7 +522,18 @@ async def websocket(ws: WebSocket):
 
             cfg = await asyncio.to_thread(check_cfg_file)
 
-            model_name = (request.model or "").strip() or cfg.get("llm_model", "")
+            provider_name = _selected_text_provider_name(cfg)
+            provider = AIRegistry().get(provider_name)
+            local_models = getattr(provider, "local_models", True)
+
+            model_name = (request.model or "").strip()
+            default_model = getattr(provider, "default_model", "")
+
+            if not isinstance(default_model, str):
+                default_model = ""
+
+            if not model_name:
+                model_name = default_model or cfg.get("llm_model", "")
 
             if not model_name:
                 await _send_ws_error(
@@ -530,10 +542,6 @@ async def websocket(ws: WebSocket):
                     "No LLM model is configured.",
                 )
                 continue
-
-            provider_name = _selected_text_provider_name(cfg)
-            provider = AIRegistry().get(provider_name)
-            local_models = getattr(provider, "local_models", True)
 
             if local_models:
                 if model_name != os.path.basename(model_name) or ".." in model_name:
@@ -1118,12 +1126,27 @@ async def get_cfg():
 @router.post("/config")
 async def update_cfg(new_cfg: ConfigRequest):
     current_cfg = check_cfg_file()
+    new_values = new_cfg.model_dump(exclude_unset=True)
     updated_cfg = {
         **current_cfg,
-        **new_cfg.model_dump(exclude_unset=True),
+        **new_values,
     }
 
+    new_providers = new_values.get("llm_providers")
+
+    if isinstance(new_providers, dict):
+        current_providers = current_cfg.get("llm_providers", {})
+
+        if not isinstance(current_providers, dict):
+            current_providers = {}
+
+        updated_cfg["llm_providers"] = {
+            **current_providers,
+            **new_providers,
+        }
+
     write_cfg_file(updated_cfg)
+    register_openai_compatible_providers(AIRegistry())
 
     return {"detail": "Config updated"}
 

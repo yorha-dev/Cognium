@@ -138,3 +138,76 @@ def test_validate_config_clamps_floats_and_ignores_booleans():
     assert config["memory_enabled"] is False
     assert config["max_context_messages"] == config_module.DEFAULT_CONFIG["max_context_messages"]
     assert config["rag_embed_batch_size"] == 256
+
+
+def test_validate_config_normalizes_llm_providers():
+    config = config_module.validate_config(
+        {
+            "llm_providers": {
+                "ollama": {
+                    "base_url": "http://localhost:11434/v1/",
+                    "timeout": "5",
+                    "model": "qwen2.5-coder",
+                    "capabilities": {
+                        "streaming": True,
+                        "tools": "yes",
+                        "vision": False,
+                        "vision_models": ["  vision-model  ", 42],
+                    },
+                    "extra_headers": {"X-Test": "value", "bad": 1},
+                    "extra_body": {"keep_alive": "5m"},
+                },
+                "bad name": {
+                    "base_url": "https://example.test/v1",
+                },
+                "invalid": {"base_url": "ftp://example.test"},
+            }
+        }
+    )
+
+    providers = config["llm_providers"]
+
+    assert set(providers) == {"ollama"}
+    assert providers["ollama"]["base_url"] == "http://localhost:11434/v1"
+    assert providers["ollama"]["timeout"] == 5.0
+    assert providers["ollama"]["model"] == "qwen2.5-coder"
+    assert providers["ollama"]["capabilities"]["streaming"] is True
+    assert providers["ollama"]["capabilities"]["tools"] is False
+    assert providers["ollama"]["capabilities"]["vision_models"] == ["vision-model"]
+    assert providers["ollama"]["extra_headers"] == {"X-Test": "value"}
+    assert providers["ollama"]["extra_body"] == {"keep_alive": "5m"}
+
+
+def test_validate_config_migrates_legacy_openai_settings():
+    config = config_module.validate_config(
+        {
+            "openai_base_url": "https://legacy.example.test/v1",
+            "openai_timeout": 42.0,
+            "openai_vision_models": "gpt-4o, gpt-4.1",
+        }
+    )
+
+    profile = config["llm_providers"]["openai"]
+
+    assert "openai_base_url" not in config
+    assert profile["base_url"] == "https://legacy.example.test/v1"
+    assert profile["timeout"] == 42.0
+    assert profile["capabilities"]["vision"] is True
+    assert profile["capabilities"]["vision_models"] == ["gpt-4o", "gpt-4.1"]
+
+
+def test_check_cfg_file_persists_provider_profiles(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_module, "PATH", (str(tmp_path), None))
+
+    config = config_module.check_cfg_file()
+    config["llm_providers"]["lmstudio"] = {
+        "base_url": "http://localhost:1234/v1",
+        "timeout": 90,
+    }
+
+    config_module.write_cfg_file(config)
+
+    reloaded = config_module.check_cfg_file()
+
+    assert reloaded["llm_providers"]["lmstudio"]["base_url"] == "http://localhost:1234/v1"
+    assert reloaded["llm_providers"]["lmstudio"]["timeout"] == 90.0

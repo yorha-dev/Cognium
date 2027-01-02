@@ -88,6 +88,9 @@ class AIRegistry:
 
         self._providers[provider.name] = provider
 
+    def unregister(self, provider_name: str) -> None:
+        self._providers.pop(provider_name, None)
+
     @property
     def providers(self):
         return self._providers.keys()

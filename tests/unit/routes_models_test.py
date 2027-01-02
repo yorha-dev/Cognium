@@ -37,6 +37,32 @@ def test_get_models_uses_selected_provider():
     assert result == {"models": ["gpt-4o", "gpt-4o-mini"], "provider": "openai"}
 
 
+def test_get_models_selected_uses_configured_provider():
+    provider = SimpleNamespace(
+        model_type="text",
+        default_model="fallback-model",
+        list_models=lambda: ["gpt-4o", "gpt-4o-mini"],
+    )
+
+    with (
+        patch.object(
+            routes,
+            "check_cfg_file",
+            return_value={"llm_provider": "openai", "llm_model": "gpt-4o-mini"},
+        ),
+        patch.object(routes, "AIRegistry") as registry,
+    ):
+        registry.return_value.get.return_value = provider
+
+        result = asyncio.run(routes.get_models("Text", selected=True))
+
+    assert result == {
+        "models": ["gpt-4o", "gpt-4o-mini"],
+        "provider": "openai",
+        "selected_model": "gpt-4o-mini",
+    }
+
+
 def test_get_models_rejects_provider_for_wrong_type():
     provider = SimpleNamespace(model_type="embedding")
 

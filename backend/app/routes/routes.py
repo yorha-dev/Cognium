@@ -1069,13 +1069,35 @@ async def get_model_providers(model_type: str):
 
 
 @router.get("/models/{model_type}")
-async def get_models(model_type: str, provider: str | None = None):
+async def get_models(model_type: str, provider: str | None = None, selected: bool = False):
     canonical_model_type = ALLOWED_MODEL_TYPES.get(model_type.lower())
 
     if canonical_model_type is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported model type: {model_type}"
         )
+
+    include_selection = False
+    selected_model = ""
+
+    if selected and provider is None and canonical_model_type.lower() == "text":
+        cfg = check_cfg_file()
+        selected_provider = _selected_text_provider_name(cfg)
+        ai_provider = AIRegistry().get(selected_provider)
+
+        if (
+            ai_provider is not None
+            and str(getattr(ai_provider, "model_type", "text")).lower()
+            == canonical_model_type.lower()
+        ):
+            provider = selected_provider
+            include_selection = True
+            configured_model = cfg.get("llm_model", "")
+            selected_model = configured_model if isinstance(configured_model, str) else ""
+            default_model = getattr(ai_provider, "default_model", "")
+
+            if not selected_model and isinstance(default_model, str):
+                selected_model = default_model
 
     if provider:
         ai_provider = AIRegistry().get(provider)
@@ -1094,6 +1116,13 @@ async def get_models(model_type: str, provider: str | None = None):
 
         if callable(list_models):
             models = await asyncio.to_thread(list_models)
+
+            if include_selection:
+                return {
+                    "models": models,
+                    "provider": provider,
+                    "selected_model": selected_model,
+                }
 
             return {"models": models, "provider": provider}
 
@@ -1115,6 +1144,13 @@ async def get_models(model_type: str, provider: str | None = None):
                 models.append(model_name)
 
         break
+
+    if include_selection:
+        return {
+            "models": models,
+            "provider": provider,
+            "selected_model": selected_model,
+        }
 
     return {"models": models}
 

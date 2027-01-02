@@ -596,9 +596,10 @@ def test_model_name_allows_vendor_prefix_but_rejects_traversal(provider):
 
 def test_register_openai_compatible_providers_skips_invalid_and_reserved():
     registry = MagicMock()
+    existing = OpenAICompatibleProvider(make_profile(name="openai"))
     registry.providers = ["openai", "llamacpp", "bad name"]
     registry.get.side_effect = lambda name: {
-        "openai": OpenAICompatibleProvider(make_profile(name="openai")),
+        "openai": existing,
         "llamacpp": SimpleNamespace(),
     }.get(name)
 
@@ -611,10 +612,14 @@ def test_register_openai_compatible_providers_skips_invalid_and_reserved():
         }
     }
 
-    with patch.object(openai_module, "check_cfg_file", return_value=cfg):
+    with (
+        patch.object(openai_module, "check_cfg_file", return_value=cfg),
+        patch.object(existing, "dispose_model") as dispose,
+    ):
         register_openai_compatible_providers(registry)
 
     registered_names = [call.args[0].name for call in registry.register.call_args_list]
 
     assert registry.unregister.call_args_list[0].args == ("openai",)
+    dispose.assert_called_once()
     assert registered_names == ["openai"]

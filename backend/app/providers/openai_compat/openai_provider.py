@@ -693,6 +693,7 @@ def register_openai_compatible_providers(registry: AIRegistry | None = None) -> 
 
         if isinstance(provider, OpenAICompatibleProvider):
             registry.unregister(name)
+            provider.dispose_model()
 
     cfg = check_cfg_file()
     profiles = cfg.get("llm_providers", {})
